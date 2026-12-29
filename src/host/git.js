@@ -52,10 +52,36 @@ function summarizeStderr(stderr, limit = 400) {
   return text.length > limit ? `${text.slice(0, limit)}…` : text
 }
 
+/** 可能把 Git 重定向到错误仓库的环境变量，子进程一律剥离。 */
+const STRIPPED_GIT_ENV_VARS = [
+  'GIT_DIR',
+  'GIT_WORK_TREE',
+  'GIT_INDEX_FILE',
+  'GIT_OBJECT_DIRECTORY',
+  'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+]
+
+/**
+ * 构造干净的 Git 子进程环境变量。
+ * @param {Record<string, string>} [extra] 额外覆盖。
+ * @returns {NodeJS.ProcessEnv} 环境变量对象。
+ */
+export function gitEnvironment(extra = {}) {
+  const env = { ...process.env }
+  for (const key of STRIPPED_GIT_ENV_VARS) delete env[key]
+  return {
+    ...env,
+    GIT_TERMINAL_PROMPT: '0',
+    GIT_OPTIONAL_LOCKS: '0',
+    GIT_PAGER: 'cat',
+    ...extra,
+  }
+}
+
 /**
  * 创建绑定到某个配置的 git 执行器。
  * @param {{ timeoutMs?: number }} [options]
- * @returns {{ run: Function, safe: Function, exec: Function }} 执行器。
+ * @returns {{ run: Function, safe: Function, exec: Function, applyInput: Function }} 执行器。
  */
 export function createGitRunner(options = {}) {
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
@@ -79,13 +105,7 @@ export function createGitRunner(options = {}) {
           maxBuffer: MAX_BUFFER_BYTES,
           windowsHide: true,
           encoding: 'utf8',
-          env: {
-            ...process.env,
-            GIT_TERMINAL_PROMPT: '0',
-            GIT_OPTIONAL_LOCKS: '0',
-            GIT_PAGER: 'cat',
-            ...(runOptions.env ?? {}),
-          },
+          env: gitEnvironment(runOptions.env),
         },
         (error, stdout, stderr) => {
           resolve({
@@ -160,23 +180,45 @@ export function createGitRunner(options = {}) {
       const child = spawn('git', fullArgs, {
         cwd,
         windowsHide: true,
-        env: {
-          ...process.env,
-          GIT_TERMINAL_PROMPT: '0',
-          GIT_OPTIONAL_LOCKS: '0',
-          GIT_PAGER: 'cat',
-        },
+        env: gitEnvironment(),
       })
       let stdout = ''
       let stderr = ''
+      let stdoutBytes = 0
+      let stderrBytes = 0
+      let overflow = false
       const timer = setTimeout(() => {
         child.kill()
         finish({ ok: false, stdout, stderr: stderr === '' ? 'git apply 执行超时' : stderr, summary: 'git apply 执行超时' })
       }, runOptions.timeoutMs ?? timeoutMs)
       child.stdout.setEncoding('utf8')
       child.stderr.setEncoding('utf8')
-      child.stdout.on('data', chunk => { stdout += chunk })
-      child.stderr.on('data', chunk => { stderr += chunk })
+      child.stdout.on('data', chunk => {
+        stdoutBytes += Buffer.byteLength(chunk, 'utf8')
+        if (stdoutBytes > MAX_BUFFER_BYTES) {
+          if (!overflow) {
+            overflow = true
+            clearTimeout(timer)
+            child.kill()
+            finish({ ok: false, stdout, stderr, summary: 'git apply 输出超出上限' })
+          }
+          return
+        }
+        stdout += chunk
+      })
+      child.stderr.on('data', chunk => {
+        stderrBytes += Buffer.byteLength(chunk, 'utf8')
+        if (stderrBytes > MAX_BUFFER_BYTES) {
+          if (!overflow) {
+            overflow = true
+            clearTimeout(timer)
+            child.kill()
+            finish({ ok: false, stdout, stderr, summary: 'git apply 输出超出上限' })
+          }
+          return
+        }
+        stderr += chunk
+      })
       child.on('error', (error) => {
         clearTimeout(timer)
         finish({ ok: false, stdout, stderr, summary: error.message })

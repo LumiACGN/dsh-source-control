@@ -7,6 +7,8 @@
  * 全部未命中、或设置不可读时，回退到默认 Agent 模型（主模型）。
  */
 
+import { GitError } from './git.js'
+
 /** 常用辅助模型配置行的 entry id。 */
 const AUXILIARY_ROW_ID = 'auxiliary-model'
 
@@ -56,13 +58,13 @@ export async function resolvePrimaryModel(ctx) {
   }
   const llm = ctx.get('llm')
   if (typeof llm?.listProviders !== 'function') {
-    throw new Error('当前没有可用的模型服务')
+    throw new GitError('当前没有可用的模型服务', { code: 'no-model' })
   }
   for (const provider of llm.listProviders()) {
     const models = await llm.listModels(provider.id).catch(() => [])
     if (models.length > 0) return { provider: provider.id, model: models[0].id }
   }
-  throw new Error('当前没有可用的模型服务')
+  throw new GitError('当前没有可用的模型服务', { code: 'no-model' })
 }
 
 /**
@@ -93,10 +95,6 @@ async function routeFromAuxiliary(ctx, config, primary) {
       ? llm.isModelInCatalog(entry.provider, entry.model).catch(() => false)
       : Promise.resolve(false))
     if (known === true) return { provider: entry.provider, model: entry.model, source: 'candidate' }
-  }
-  if (candidates.length === 0) {
-    // 没有候选清单时无法判断 automatic，直接用主模型。
-    return { ...primary, source: 'primary-fallback' }
   }
   return { ...primary, source: 'primary-fallback' }
 }

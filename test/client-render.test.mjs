@@ -15,6 +15,7 @@ import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 
 const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'dsc-render-'))
+try {
 process.env.DSH_PROFILE_DIR = path.join(root, 'profile')
 
 const { discoverRepositories, readRepositoryStatus } = await import('../src/host/repos.js')
@@ -44,12 +45,12 @@ async function initRepository(directory) {
 
 // 两个独立工作区：alpha 里嵌套改动，beta 根目录即仓库
 const workspaceA = path.join(root, 'ws-alpha')
-const workspaceB = path.join(root, 'ws-vksaas')
+const workspaceB = path.join(root, 'ws-beta')
 const repoA = path.join(workspaceA, 'alpha')
 await initRepository(repoA)
 await initRepository(workspaceB)
-await fsp.mkdir(path.join(repoA, 'common', 'config'), { recursive: true })
-await fsp.writeFile(path.join(repoA, 'common', 'config', 'main-local.php'), '<?php echo 1;\n', 'utf8')
+await fsp.mkdir(path.join(repoA, 'src', 'config'), { recursive: true })
+await fsp.writeFile(path.join(repoA, 'src', 'config', 'app.config.js'), 'export default {}\n', 'utf8')
 await fsp.writeFile(path.join(repoA, 'README.md'), '# demo\nchanged\n', 'utf8')
 await fsp.writeFile(path.join(repoA, 'staged.md'), 'staged\n', 'utf8')
 await git(repoA, ['add', 'staged.md'])
@@ -57,7 +58,7 @@ await git(repoA, ['add', 'staged.md'])
 const gitRunner = createGitRunner()
 const scopes = [
   { id: 'workspace:w-a', title: 'alpha-ws', path: workspaceA, kind: 'workspace' },
-  { id: 'workspace:w-b', title: 'VK-saas', path: workspaceB, kind: 'workspace' },
+  { id: 'workspace:w-b', title: 'beta-ws', path: workspaceB, kind: 'workspace' },
   { id: 'manual:x', title: 'manual-dir', path: path.join(root, 'manual'), kind: 'manual' },
 ]
 const repositories = []
@@ -67,10 +68,11 @@ for (const entry of [workspaceA, workspaceB]) {
     repositories.push({
       ...status,
       workspacePath: entry,
-      workspaceTitle: entry === workspaceA ? 'alpha-ws' : 'VK-saas',
+      workspaceTitle: entry === workspaceA ? 'alpha-ws' : 'beta-ws',
       workspaceKind: 'workspace',
       stashes: [],
       rebase: { inProgress: false, conflicts: [] },
+      merge: { inProgress: false, conflicts: [] },
     })
   }
 }
@@ -125,7 +127,7 @@ repositories.push({
   path: path.join(root, 'delta-repo'),
   primary: false,
   workspacePath: workspaceB,
-  workspaceTitle: 'VK-saas',
+  workspaceTitle: 'beta-ws',
   workspaceKind: 'workspace',
   branch: 'master',
   detached: false,
@@ -222,12 +224,20 @@ const routes = {
 let captured = null
 /** 复制路径的断言用。 */
 const clipboardLog = []
+const windowListeners = new Map()
 const fakeWindow = {
   __ModuleLoader__: { load(spec) { captured = spec } },
   localStorage: { getItem: () => null, setItem: () => {} },
   navigator: { clipboard: { writeText: async text => { clipboardLog.push(text) } } },
-  addEventListener: () => {},
-  removeEventListener: () => {},
+  innerWidth: 1280,
+  innerHeight: 800,
+  addEventListener: (name, fn) => {
+    if (!windowListeners.has(name)) windowListeners.set(name, new Set())
+    windowListeners.get(name).add(fn)
+  },
+  removeEventListener: (name, fn) => {
+    windowListeners.get(name)?.delete(fn)
+  },
   // toast / 菜单等内部用 window.setTimeout，这里接真实定时器以便 await。
   setTimeout: (callback, ms) => setTimeout(callback, ms),
   clearTimeout: id => clearTimeout(id),
@@ -241,6 +251,8 @@ const callLog = []
 const calls = []
 const failActions = new Set()
 const fakeFetch = async (url, init) => {
+  assert.equal(init?.headers?.['x-dsh-source-control'], '1', '请求必须携带 CSRF 自定义头')
+  assert.equal(init?.headers?.['content-type'], 'application/json', '请求必须带 application/json')
   const action = String(url).split('/').pop()
   let payload = {}
   try {
@@ -260,6 +272,10 @@ const fakeFetch = async (url, init) => {
 
 const node = (type, props, children) => ({ type, props: props ?? {}, children })
 const fakeReact = {
+  Component: class FakeComponent {
+    constructor(props) { this.props = props; this.state = {} }
+    render() { return this.props.children ?? null }
+  },
   createElement(type, props, ...children) { return node(type, props, children) },
   Fragment: Symbol.for('fragment'),
   useState(initial) { return [typeof initial === 'function' ? initial() : initial, () => {}] },
@@ -372,14 +388,45 @@ function walk(value, visit) {
   if (value === null || value === undefined || typeof value !== 'object') return
   if (Array.isArray(value)) { for (const item of value) walk(item, visit); return }
   visit(value)
-  if (typeof value.type === 'function') { walk(value.type({ ...value.props, children: value.children }), visit); return }
+  if (typeof value.type === 'function') {
+    if (value.type.prototype && typeof value.type.prototype.render === 'function') {
+      const instance = new value.type({ ...value.props, children: value.children })
+      try {
+        walk(instance.render(), visit)
+      } catch (err) {
+        if (typeof value.type.getDerivedStateFromError === 'function') {
+          instance.state = { ...instance.state, ...value.type.getDerivedStateFromError(err) }
+          walk(instance.render(), visit)
+        } else {
+          throw err
+        }
+      }
+      return
+    }
+    walk(value.type({ ...value.props, children: value.children }), visit)
+    return
+  }
   for (const child of value.children ?? []) walk(child, visit)
 }
 function textOf(value) {
   if (value === null || value === undefined || value === false || value === true) return ''
   if (typeof value === 'string' || typeof value === 'number') return String(value)
   if (Array.isArray(value)) return value.map(textOf).join('')
-  if (typeof value.type === 'function') return textOf(value.type({ ...value.props, children: value.children }))
+  if (typeof value.type === 'function') {
+    if (value.type.prototype && typeof value.type.prototype.render === 'function') {
+      const instance = new value.type({ ...value.props, children: value.children })
+      try {
+        return textOf(instance.render())
+      } catch (err) {
+        if (typeof value.type.getDerivedStateFromError === 'function') {
+          instance.state = { ...instance.state, ...value.type.getDerivedStateFromError(err) }
+          return textOf(instance.render())
+        }
+        throw err
+      }
+    }
+    return textOf(value.type({ ...value.props, children: value.children }))
+  }
   return (value.children ?? []).map(textOf).join('')
 }
 function collect(tree, key) {
@@ -398,7 +445,7 @@ await controller.boot()
 await new Promise(resolve => setTimeout(resolve, 30))
 const state = controller.store.getState()
 assert.equal(state.total, 3, '有改动仓库的改动总数')
-assert.deepEqual(state.repositories.map(repo => `${repo.workspaceTitle}/${repo.name}`).sort(), ['VK-saas/delta', 'VK-saas/ws-vksaas', 'alpha-ws/alpha', 'alpha-ws/gamma'])
+assert.deepEqual(state.repositories.map(repo => `${repo.workspaceTitle}/${repo.name}`).sort(), ['alpha-ws/alpha', 'alpha-ws/gamma', 'beta-ws/delta', 'beta-ws/ws-beta'])
 assert.equal(state.scanned.length, 2)
 
 let tree = main.Component({ ...face })
@@ -422,22 +469,21 @@ assert.ok(text.includes('发现 4 个仓库'), '应展示发现的仓库数')
 assert.equal(collect(tree, 'title').includes('工作区筛选'), true)
 
 // 左侧列表：仓库、分支、分组、压缩目录、悬停提示
-assert.ok(text.includes('alpha') && text.includes('ws-vksaas'))
+assert.ok(text.includes('alpha') && text.includes('ws-beta'))
 assert.ok(text.includes('master*'), '有改动时分支带星号')
 assert.ok(text.includes('暂存的更改') && text.includes('更改'))
-assert.ok(text.includes('common/config/'), '空父目录应压缩')
+assert.ok(text.includes('src/config/'), '空父目录应压缩')
 const placeholders = collect(tree, 'placeholder')
-assert.ok(placeholders.includes('消息(Ctrl+Enter 在"master"提交)'))
+assert.ok(placeholders.includes('消息（Ctrl+Enter 提交到 master）'))
 const titles = collect(tree, 'title')
 for (const label of ['重新扫描仓库', '展开全部仓库', '折叠全部仓库', '树形视图', '列表视图', '全部取消暂存', '全部丢弃', '全部暂存', '取消暂存', '丢弃更改', '暂存', '拉取', '同步', '更多操作', 'AI 生成提交信息']) {
   assert.ok(titles.includes(label), `悬停提示缺少「${label}」`)
 }
 
-// AI 入口只保留一个：输入框内不再有重叠的小图标
+// AI 入口只保留一个单色星标图标，且无重复 ✨ Emoji
 assert.equal(classNames.includes('dsc-ai'), false, '输入框内的 AI 图标应已移除')
-// 只有「有改动」的仓库默认展开，因此只有 alpha 渲染出提交框与 ✨。
-assert.equal(titles.filter(title => title === 'AI 生成提交信息').length, 1, '每个展开的仓库只剩一个 ✨ 按钮')
-assert.equal((text.match(/✨/gu) ?? []).length, 1, '每个展开的仓库只渲染一个 ✨')
+assert.equal(titles.filter(title => title === 'AI 生成提交信息').length, 1, '每个展开的仓库只剩一个 AI 按钮')
+assert.equal((text.match(/✨/gu) ?? []).length, 0, 'AI 按钮不再叠加 ✨ Emoji')
 
 // 输入框：单行起步、自适应高度上限、无内部右侧留白、不可手动缩放
 const textareas = []
@@ -457,7 +503,7 @@ function repoNamesInOrder(tree) {
   })
   return names
 }
-assert.deepEqual(repoNamesInOrder(tree), ['alpha', 'gamma', 'delta', 'ws-vksaas'], '有改动 → 待推送/有储藏 → 干净（同级按名称）')
+assert.deepEqual(repoNamesInOrder(tree), ['alpha', 'gamma', 'delta', 'ws-beta'], '有改动 → 待推送/有储藏 → 干净（同级按名称）')
 /** 找某个仓库卡片节点。 */
 function cardOf(tree, name) {
   let found = null
@@ -470,17 +516,17 @@ function cardOf(tree, name) {
   return found
 }
 assert.ok(cardOf(tree, 'alpha') && textOf(cardOf(tree, 'alpha')).includes('暂存的更改'), '有改动的仓库默认展开')
-assert.equal(textOf(cardOf(tree, 'ws-vksaas')).includes('暂存的更改'), false, '干净仓库默认折叠')
+assert.equal(textOf(cardOf(tree, 'ws-beta')).includes('暂存的更改'), false, '干净仓库默认折叠')
 
 // 用户手动展开后，刷新不应被重置
-controller.toggleRepo(state.repositories.find(repo => repo.name === 'ws-vksaas'))
+controller.toggleRepo(state.repositories.find(repo => repo.name === 'ws-beta'))
 tree = main.Component({ ...face })
-assert.ok(textOf(cardOf(tree, 'ws-vksaas')).includes('暂存的更改') || textOf(cardOf(tree, 'ws-vksaas')).includes('没有改动'), '手动展开生效')
+assert.ok(textOf(cardOf(tree, 'ws-beta')).includes('暂存的更改') || textOf(cardOf(tree, 'ws-beta')).includes('没有改动'), '手动展开生效')
 await controller.refresh()
 tree = main.Component({ ...face })
-assert.equal(controller.store.getState().touched[state.repositories.find(repo => repo.name === 'ws-vksaas').path], true, '应记录手动操作')
-assert.equal(textOf(cardOf(tree, 'ws-vksaas')).includes('暂存的更改'), false, '干净仓库展开后没有更改分组（仍是展开态）')
-controller.toggleRepo(state.repositories.find(repo => repo.name === 'ws-vksaas'))
+assert.equal(controller.store.getState().touched[state.repositories.find(repo => repo.name === 'ws-beta').path], true, '应记录手动操作')
+assert.equal(textOf(cardOf(tree, 'ws-beta')).includes('暂存的更改'), false, '干净仓库展开后没有更改分组（仍是展开态）')
+controller.toggleRepo(state.repositories.find(repo => repo.name === 'ws-beta'))
 
 // 刷新不清空草稿
 controller.setDraft(state.repositories.find(repo => repo.name === 'alpha').path, 'feat: 未提交草稿')
@@ -495,7 +541,7 @@ assert.deepEqual(repoNamesInOrder(tree), ['alpha', 'gamma'], '仅看有改动应
 assert.ok(text.includes('仅看有改动'), '左栏标题旁应提示筛选已开启')
 controller.setOnlyChanged(false)
 tree = main.Component({ ...face })
-assert.deepEqual(repoNamesInOrder(tree), ['alpha', 'gamma', 'delta', 'ws-vksaas'], '关闭筛选恢复全部仓库')
+assert.deepEqual(repoNamesInOrder(tree), ['alpha', 'gamma', 'delta', 'ws-beta'], '关闭筛选恢复全部仓库')
 
 // ── V2：储藏分组与操作 ───────────────────────────────────────────────────
 controller.toggleRepo(state.repositories.find(repo => repo.name === 'gamma'))
@@ -566,6 +612,15 @@ assert.equal(styleText.includes('padding:6px 30px 6px 8px'), false, '输入框�
 assert.equal(styleText.includes('.dsc-ai{'), false, '旧的内嵌 AI 图标样式应已删除')
 assert.ok(styleText.includes('dsc-toast-error{background:light-dark(#fdecec,#4a1d1f)'), '错误提示应为高对比度浅/深双色')
 assert.ok(styleText.includes('color:light-dark(#8f1d1d,#ffd7d5)'), '错误提示文字应清晰可读')
+assert.ok(styleText.includes('var(--dsw-alias-toast-bg,light-dark('), '提示条背景应优先使用主题令牌')
+assert.equal(styleText.includes('dsc-radio-dot[data-on=\'true\']{border-color:var(--dsc-ok)'), false, '单选圆点不应硬用绿色')
+assert.ok(styleText.includes('--dsc-on-primary:var(--dsw-alias-label-primary-foreground'), '主按钮与角标前景必须使用与品牌色配对的令牌（修复原生深色白底白字）')
+assert.equal(styleText.includes('--dsw-alias-label-on-color'), false, '不应再在主按钮/角标使用会导致原生深色白底白字的 --dsw-alias-label-on-color')
+assert.ok(styleText.includes('--dsc-diff-add:var(--dsw-alias-file-diff-added-marker'), '新增行数颜色应优先使用官方 diff marker')
+assert.ok(styleText.includes('--dsc-diff-del:var(--dsw-alias-file-diff-deleted-marker'), '删除行数颜色应优先使用官方 diff marker')
+assert.ok(styleText.includes('.dsc-head-quick{display:none'), '仓库标题栏次要图标应悬停显现')
+assert.ok(styleText.includes('.dsc-group-head{position:sticky;top:0'), '分组标题应吸顶')
+assert.ok(styleText.includes('.dsc-left-foot{'), '扫描摘要应沉入左栏底部')
 for (const legacy of ['#101216', '#1a1d22', '#20242a', '#e8ebef', 'dsc-bg:#15171a']) {
   assert.equal(styleText.includes(legacy), false, `不应残留写死颜色 ${legacy}`)
 }
@@ -574,6 +629,7 @@ for (const legacy of ['#101216', '#1a1d22', '#20242a', '#e8ebef', 'dsc-bg:#15171
 const badge = registrations.find(item => item.options.name === 'sidebar.panellist.trailing').Component({ wide: false, active: true })
 assert.equal(textOf(badge), '3')
 assert.match(badge.props.style.background, /--dsw-alias-brand-primary/)
+assert.match(badge.props.style.color, /--dsw-alias-label-primary-foreground/)
 
 // 右侧：默认占位 → 仓库概览 → 文件 Diff
 assert.ok(text.includes('选择一个文件查看 Diff'))
@@ -581,6 +637,10 @@ controller.toggleRepo(state.repositories.find(repo => repo.name === 'alpha'))
 tree = main.Component({ ...face })
 text = textOf(tree)
 assert.ok(text.includes('仓库概览'), '点击仓库后右栏显示概览')
+assert.ok(text.includes('路径') && text.includes('所属工作区'), '概览应显示正确的路径与所属工作区标签')
+assert.ok(text.includes('已暂存 1 · 未暂存 2'), '概览改动数应可读')
+assert.ok(text.includes('查看首个改动文件'), '有改动仓库概览应提供查看首个改动文件快捷按钮')
+assert.equal(textOf((() => { let found = null; walk(tree, i => { if (i.props?.className === 'dsc-overview') found = i }); return found })()).includes('工作区筛选'), false, '概览不应误显示工作区筛选')
 assert.ok(text.includes('alpha-ws'), '概览应显示所属工作区')
 controller.toggleRepo(state.repositories.find(repo => repo.name === 'alpha')) // 重新展开左侧卡片
 
@@ -857,7 +917,7 @@ assert.ok(collect(tree, 'className').includes('dsc-count-del'), '删除行数应
 assert.ok(collect(tree, 'className').filter(name => name === 'dsc-ficon').length > 0, '文件行应渲染类型图标')
 // 图标改为官方 FileTypeIcon：逐个文件把路径交给官方组件，尺寸与官方文件树一致（16px）
 assert.ok(iconLog.length > 0, '应调用官方 FileTypeIcon 渲染图标')
-assert.ok(iconLog.some(item => item.path.endsWith('main-local.php')), 'php 文件应交给官方图标组件')
+assert.ok(iconLog.some(item => item.path.endsWith('app.config.js')), 'js 配置文件应交给官方图标组件')
 assert.ok(iconLog.some(item => item.path.endsWith('README.md')), 'markdown 文件应交给官方图标组件')
 assert.ok(iconLog.every(item => item.size === 16), '图标尺寸应与官方文件树一致（16px）')
 assert.equal(text.includes('<svg'), false, '不应再自绘内联 SVG 图标')
@@ -872,13 +932,13 @@ function rowTextFor(tree, needle) {
   })
   return found
 }
-const treeRow = rowTextFor(tree, 'main-local.php')
-assert.ok(treeRow !== null, '应渲染 main-local.php 行')
-assert.equal(treeRow.includes('common/config/'), false, '树形视图里文件名不应重复目录前缀')
+const treeRow = rowTextFor(tree, 'app.config.js')
+assert.ok(treeRow !== null, '应渲染 app.config.js 行')
+assert.equal(treeRow.includes('src/config/'), false, '树形视图里文件名不应重复目录前缀')
 controller.setView('list')
 tree = main.Component({ ...face })
-const listRow = rowTextFor(tree, 'main-local.php')
-assert.ok(listRow !== null && listRow.includes('common/config/'), '平铺列表应显示相对目录')
+const listRow = rowTextFor(tree, 'app.config.js')
+assert.ok(listRow !== null && listRow.includes('src/config/'), '平铺列表应显示相对目录')
 controller.setView('tree')
 tree = main.Component({ ...face })
 let contextRow = null
@@ -899,12 +959,14 @@ const menuProps = menuLog[menuLog.length - 1]
 assert.equal(menuProps.portal, true, '菜单应 portal 到 body 并自动收进视口')
 assert.equal(menuProps.contextual, true, '应按指针位置弹出（contextual）')
 const menuLabels = menuProps.items.map(item => item.label).filter(label => typeof label === 'string')
-for (const label of ['在侧边栏打开', '在浮窗中打开', '在文件夹显示', '打开方式', '复制相对路径', '复制绝对路径', '暂存', '丢弃更改', '加入 .gitignore', '添加到对话']) {
+for (const label of ['在侧边栏打开', '在浮窗中打开', '在文件夹显示', '用系统默认程序打开', '打开方式', '复制相对路径', '复制绝对路径', '暂存', '丢弃更改', '加入 .gitignore', '添加到对话']) {
   assert.ok(menuLabels.includes(label), `右键菜单缺少「${label}」`)
 }
 const itemIds = menuProps.items.map(item => item.id)
 assert.ok(itemIds.indexOf('sidebar') < itemIds.indexOf('reveal'), '浏览分组应排在最前')
-assert.ok(itemIds.indexOf('reveal') < itemIds.indexOf('copy-relative'), '系统与外部操作应在复制路径之前')
+assert.ok(itemIds.indexOf('reveal') < itemIds.indexOf('open-editor'), '直达外部编辑器应在显示文件夹之后')
+assert.ok(itemIds.indexOf('open-editor') < itemIds.indexOf('open-with'), '直达外部编辑器应在打开方式之前')
+assert.ok(itemIds.indexOf('open-with') < itemIds.indexOf('copy-relative'), '系统与外部操作应在复制路径之前')
 assert.ok(itemIds.indexOf('copy-absolute') < itemIds.indexOf('stage'), 'Git 快捷操作应在复制之后')
 assert.ok(itemIds.indexOf('stage') < itemIds.indexOf('add-to-chat'), 'AI 联动应排在最后')
 assert.equal(menuProps.items.find(item => item.id === 'discard').danger, true, '丢弃更改应为危险样式')
@@ -1055,7 +1117,71 @@ controller.clearLineSelection()
 
 // 提交历史/储藏不做行级操作（patchable 缺省为 false）
 assert.equal(controller.store.getState().diff?.patchable, true)
+
+// R04: applyHunk 成功后应触发重新拉取 diff
+calls.length = 0
+await controller.openDiff(alphaRepoV4(), 'README.md', false)
+await new Promise(resolve => setTimeout(resolve, 15))
+calls.length = 0
+await controller.applyHunk(alphaRepoV4(), { path: 'README.md', staged: false }, { index: 0, header: '@@ -1,3 +1,4 @@' }, 'stage')
+await new Promise(resolve => setTimeout(resolve, 20))
+assert.ok(calls.some(entry => entry.action === 'diff'), 'applyHunk 成功后应重新加载 Diff')
+
+// R10: MM 文件仅高亮当前选中一侧，且右键菜单透传 staged
+controller.store.setState(prev => ({
+  repositories: prev.repositories.map(repo => (repo.name === 'alpha'
+    ? {
+      ...repo,
+      staged: [...repo.staged, { path: 'README.md', status: 'M', staged: true }],
+    }
+    : repo)),
+}))
+await controller.openDiff(alphaRepoV4(), 'README.md', false)
+await new Promise(resolve => setTimeout(resolve, 15))
+tree = main.Component({ ...face })
+assert.equal(collect(tree, 'className').filter(name => name.includes('dsc-file-active')).length, 1, 'MM 文件仅应高亮当前选中那一侧')
+controller.openContextMenu(alphaRepoV4(), { path: 'README.md', status: 'M' }, { x: 10, y: 10 }, false)
+assert.equal(controller.store.getState().contextMenu?.staged, false, '工作区右键 MM 文件应保持 staged=false')
+controller.closeContextMenu()
+
+// R12: 干净仓库下拉箭头仍可用；干净但 ahead>0 时主按钮直接同步
+tree = main.Component({ ...face })
+const gammaCard = cardOf(tree, 'gamma')
+assert.ok(gammaCard !== null)
+let gammaPrimary = null
+let gammaCaret = null
+walk(gammaCard, item => {
+  if (typeof item.props?.className === 'string' && item.props.className === 'dsc-primary') gammaPrimary = item
+  if (typeof item.props?.className === 'string' && item.props.className.startsWith('dsc-caret')) gammaCaret = item
+})
+assert.ok(gammaPrimary !== null && textOf(gammaPrimary).includes('同步（↑2）'), '干净且 ahead>0 仓库主按钮应显示同步')
+assert.equal(gammaCaret?.props?.disabled, false, '下拉箭头不应因无未提交改动被禁用')
+
+// R14: 干净且 ahead=0 的 delta 展开时下拉箭头依然可点
+controller.toggleRepo(controller.store.getState().repositories.find(repo => repo.name === 'delta'))
+tree = main.Component({ ...face })
+let deltaCaret = null
+walk(cardOf(tree, 'delta'), item => {
+  if (typeof item.props?.className === 'string' && item.props.className.startsWith('dsc-caret')) deltaCaret = item
+})
+assert.equal(deltaCaret?.props?.disabled, false, '完全干净仓库的下拉箭头也应可点（用于 Amend/拉取/推送）')
+controller.toggleRepo(controller.store.getState().repositories.find(repo => repo.name === 'delta'))
+
+// R14: 官方 Menu 渲染抛错时 SafeBoundary 自动降级到兜底菜单并显示子菜单触发项
+const origMenu = fakePrimitives.Menu
+fakePrimitives.Menu = () => { throw new Error('upstream menu crash') }
+controller.openContextMenu(alphaRepoV4(), { path: 'README.md', status: 'M' }, { x: 100, y: 100 }, false)
+await new Promise(resolve => setTimeout(resolve, 0))
+tree = main.Component({ ...face })
+const fallbackText = textOf(tree)
+assert.ok(fallbackText.includes('打开方式'), 'Menu 抛错时应优雅降级至兜底菜单')
+fakePrimitives.Menu = origMenu
+controller.closeContextMenu()
+
 routes.diff = originalDiffRoute
 
 controller.dispose()
-console.log('client-render.test.mjs 通过（临时目录 %s）', root)
+console.log('client-render.test.mjs 通过')
+} finally {
+  await fsp.rm(root, { recursive: true, force: true })
+}

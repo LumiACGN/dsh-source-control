@@ -39,7 +39,10 @@ async function readJsonBody(req) {
   let size = 0
   for await (const chunk of req) {
     size += chunk.length
-    if (size > MAX_BODY_BYTES) throw new ScopeError('请求体过大', 'body-too-large')
+    if (size > MAX_BODY_BYTES) {
+      if (typeof req.destroy === 'function') req.destroy()
+      throw new ScopeError('请求体过大', 'body-too-large')
+    }
     chunks.push(chunk)
   }
   if (chunks.length === 0) return {}
@@ -54,13 +57,33 @@ async function readJsonBody(req) {
 }
 
 /**
+ * 读取大小写不敏感的请求头。
+ * @param {import('node:http').IncomingMessage} req 请求对象。
+ * @param {string} name 小写头名。
+ * @returns {string} 头值。
+ */
+function readHeader(req, name) {
+  const headers = req.headers ?? {}
+  const direct = headers[name]
+  if (typeof direct === 'string') return direct
+  if (Array.isArray(direct) && typeof direct[0] === 'string') return direct[0]
+  for (const [key, value] of Object.entries(headers)) {
+    if (key.toLowerCase() !== name) continue
+    if (typeof value === 'string') return value
+    if (Array.isArray(value) && typeof value[0] === 'string') return value[0]
+  }
+  return ''
+}
+
+/**
  * 把异常映射为结构化错误。
  * @param {unknown} error 异常。
  * @returns {{ status: number, error: object }} 响应描述。
  */
 function toFailure(error) {
   if (error instanceof ScopeError) {
-    return { status: 400, error: { code: error.code, message: error.message } }
+    const status = error.code === 'body-too-large' ? 413 : 400
+    return { status, error: { code: error.code, message: error.message } }
   }
   if (error instanceof GitError) {
     return {
@@ -72,6 +95,9 @@ function toFailure(error) {
         ...(Array.isArray(error.conflicts) ? { conflicts: error.conflicts } : {}),
       },
     }
+  }
+  if (error instanceof Error && typeof error.code === 'string' && error.code !== '') {
+    return { status: 400, error: { code: error.code, message: error.message } }
   }
   const message = error instanceof Error ? error.message : String(error)
   return { status: 500, error: { code: 'internal-error', message } }
@@ -89,6 +115,20 @@ export function createApiHandler({ operations, apiPath }) {
     try {
       if (req.method !== 'POST') {
         sendJson(res, 405, { ok: false, error: { code: 'method-not-allowed', message: '源码控制接口只接受 POST' } })
+        return
+      }
+      const contentType = readHeader(req, 'content-type').trim().toLowerCase()
+      if (!contentType.startsWith('application/json')) {
+        sendJson(res, 415, { ok: false, error: { code: 'unsupported-media-type', message: '请求必须使用 application/json' } })
+        return
+      }
+      const fetchSite = readHeader(req, 'sec-fetch-site').trim().toLowerCase()
+      if (fetchSite !== '' && fetchSite !== 'same-origin' && fetchSite !== 'none') {
+        sendJson(res, 403, { ok: false, error: { code: 'csrf-rejected', message: '已拒绝跨站请求' } })
+        return
+      }
+      if (readHeader(req, 'x-dsh-source-control').trim() !== '1') {
+        sendJson(res, 403, { ok: false, error: { code: 'csrf-rejected', message: '缺少必要的同源校验头' } })
         return
       }
       const url = new URL(req.url ?? '/', 'http://127.0.0.1')

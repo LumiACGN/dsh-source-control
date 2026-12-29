@@ -80,7 +80,7 @@ window.__ModuleLoader__.load({
         sync: 'Sync',
         fetch: 'Fetch',
         more: 'More actions',
-        branches: 'Switch branch',
+        switchBranch: 'Switch branch',
         stagedGroup: 'Staged changes',
         changesGroup: 'Changes',
         stashGroup: 'Stashes',
@@ -115,7 +115,14 @@ window.__ModuleLoader__.load({
         branchDetachedNotice: 'Detached HEAD at {oid}',
         viewHistory: 'View commit history',
         hideMerges: 'Hide merge commits',
-        searchCommits: 'Search message, author or hash',
+        mergeTitle: 'Merge conflict in progress',
+        abortMerge: 'Abort merge',
+        abortMergeTitle: 'Abort the merge?',
+        abortMergeMessage: 'git merge --abort returns the repository to its state before the pull; conflict resolutions you already made in the working tree are lost.',
+        mergeAborted: 'Merge aborted',
+        syncAhead: 'Sync (↑{count})',
+        repositoriesHeading: 'Repositories',
+        searchCommits: 'Search message, author or hash (Enter: all)',
         loadMore: 'Load more',
         noCommits: 'No commits',
         selectCommitHint: 'Select a commit to list its changed files',
@@ -141,8 +148,8 @@ window.__ModuleLoader__.load({
         editorOpened: 'Opened with {editor}',
         editorAuto: 'Automatic (Cursor or VS Code first)',
         editorSystem: 'System default',
-        desktopOfficial: 'Reveal and Open with use the DSH desktop service (same as the built-in file menu).',
-        desktopBuiltin: 'The DSH desktop service is unavailable here, so the built-in opener is used.',
+        desktopOfficial: 'The editor preference applies to the direct "Open in external editor" item. "Show in folder" and "Open with" use the DSH desktop service.',
+        desktopBuiltin: 'DSH desktop service is unavailable here; the built-in opener is used for reveal and open actions.',
         editorCursor: 'Cursor',
         editorCode: 'VS Code',
         openWithCursor: 'Open with Cursor',
@@ -213,9 +220,13 @@ window.__ModuleLoader__.load({
         selectFileTitle: 'Select a file to view its diff',
         selectFileHint: 'Click any changed file on the left; operations appear in the diff header.',
         overviewTitle: 'Repository overview',
+        overviewPath: 'Path',
+        overviewWorkspace: 'Workspace',
         overviewBranch: 'Branch',
         overviewUpstream: 'Upstream',
         overviewChanges: 'Changes',
+        overviewChangesValue: '{staged} staged · {unstaged} unstaged',
+        openFirstFile: 'Inspect first changed file',
         overviewAhead: 'To push',
         overviewBehind: 'Behind',
         overviewHint: 'Pick a file on the left to inspect and act on it here.',
@@ -249,7 +260,7 @@ window.__ModuleLoader__.load({
         emptyHint: '在下方「管理目录」添加或检查目录，或用上方筛选切到单个工作区。',
         loading: '正在扫描工作区…',
         loadFailed: '读取仓库失败',
-        commitPlaceholder: '消息(Ctrl+Enter 在"{branch}"提交)',
+        commitPlaceholder: '消息（Ctrl+Enter 提交到 {branch}）',
         generate: 'AI 生成提交信息',
         generating: '生成中…',
         generatedWith: '已用 {model} 生成',
@@ -274,7 +285,7 @@ window.__ModuleLoader__.load({
         sync: '同步',
         fetch: 'Fetch',
         more: '更多操作',
-        branches: '切换分支',
+        switchBranch: '切换分支',
         stagedGroup: '暂存的更改',
         changesGroup: '更改',
         stashGroup: '储藏',
@@ -309,7 +320,14 @@ window.__ModuleLoader__.load({
         branchDetachedNotice: '游离头指针 {oid}',
         viewHistory: '查看提交历史',
         hideMerges: '隐藏 Merge 记录',
-        searchCommits: '搜索提交信息 / 作者 / 哈希',
+        mergeTitle: '合并冲突处理中',
+        abortMerge: '中止合并',
+        abortMergeTitle: '确认中止合并？',
+        abortMergeMessage: '将执行 git merge --abort，回到拉取前的状态；工作区里已解决的冲突内容会丢失。',
+        mergeAborted: '已中止合并',
+        syncAhead: '同步（↑{count}）',
+        repositoriesHeading: '仓库',
+        searchCommits: '搜索信息 / 作者 / 哈希（回车搜全库）',
         loadMore: '加载更多',
         noCommits: '没有提交记录',
         selectCommitHint: '选择一条提交查看改动文件',
@@ -335,8 +353,8 @@ window.__ModuleLoader__.load({
         editorOpened: '已用 {editor} 打开',
         editorAuto: '自动（优先 Cursor / VS Code）',
         editorSystem: '系统默认',
-        desktopOfficial: '「在文件夹显示」与「打开方式」使用 DSH 官方桌面服务（与内置文件菜单一致）。',
-        desktopBuiltin: '当前宿主没有 DSH 官方桌面服务，改用内置实现。',
+        desktopOfficial: '编辑器偏好用于右键菜单中的「用外部编辑器打开」直达项；「在文件夹显示」与「打开方式」应用列表由 DSH 官方桌面服务提供。',
+        desktopBuiltin: '当前宿主没有提供 DSH 官方桌面服务，定位与打开将改用内置实现。',
         editorCursor: 'Cursor',
         editorCode: 'VS Code',
         openWithCursor: '用 Cursor 打开',
@@ -407,9 +425,13 @@ window.__ModuleLoader__.load({
         selectFileTitle: '选择一个文件查看 Diff',
         selectFileHint: '点击左侧任意改动文件，暂存/丢弃按钮会出现在 Diff 顶部。',
         overviewTitle: '仓库概览',
+        overviewPath: '路径',
+        overviewWorkspace: '所属工作区',
         overviewBranch: '分支',
         overviewUpstream: '上游',
         overviewChanges: '改动',
+        overviewChangesValue: '已暂存 {staged} · 未暂存 {unstaged}',
+        openFirstFile: '查看首个改动文件',
         overviewAhead: '待推送',
         overviewBehind: '落后',
         overviewHint: '在左侧选择文件，即可在这里查看 Diff 并直接操作。',
@@ -635,6 +657,9 @@ window.__ModuleLoader__.load({
       chevron: (size, rotated) => svgIcon(size, [
         h('path', { key: 'p', d: rotated ? 'M4 6l4 4 4-4' : 'M6 3.5l4.5 4.5L6 12.5' }),
       ]),
+      arrowLeft: size => svgIcon(size, [
+        h('path', { key: 'p', d: 'M10 3.5L5.5 8 10 12.5' }),
+      ]),
       pull: size => svgIcon(size, [
         h('path', { key: 'a', d: 'M8 2v9' }),
         h('path', { key: 'b', d: 'M4.5 7.5L8 11l3.5-3.5' }),
@@ -744,32 +769,64 @@ window.__ModuleLoader__.load({
     })()
 
     /**
-     * 文件类型图标（优先官方实现）。
+     * 安全渲染边界：拦截官方私有组件在渲染期抛错，自动降级到兜底节点，避免整块面板白屏。
+     */
+    const SafeBoundary = typeof React.Component === 'function'
+      ? class SafeBoundary extends React.Component {
+        constructor(props) {
+          super(props)
+          this.state = { failed: false }
+        }
+
+        static getDerivedStateFromError() {
+          return { failed: true }
+        }
+
+        render() {
+          return this.state.failed ? (this.props.fallback ?? null) : this.props.children
+        }
+      }
+      : function SafeBoundaryPassthrough(props) {
+        return props.children ?? null
+      }
+
+    /**
+     * 兜底文件图标（通用文件页）。
+     * @param {number} edge 边长。
+     * @returns {object} 元素。
+     */
+    function fallbackFileSvg(edge) {
+      return h('svg', {
+        width: edge,
+        height: edge,
+        viewBox: '0 0 16 16',
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth: 1.2,
+        strokeLinejoin: 'round',
+      }, [
+        h('path', { key: 'a', d: 'M4 1.6h5l3.4 3.4v9.4H4z' }),
+        h('path', { key: 'b', d: 'M9 1.6V5h3.4' }),
+      ])
+    }
+
+    /**
+     * 文件类型图标（优先官方实现，渲染异常时降级为通用文件页图标）。
      * @param {{ name: string, size?: number }} props 属性。
      * @returns {object} 元素。
      */
     function FileIcon({ name, size }) {
       const edge = size ?? 16
+      const fallback = fallbackFileSvg(edge)
       const frame = content => h('span', {
         className: 'dsc-ficon',
         style: { width: `${edge}px`, height: `${edge}px` },
         'aria-hidden': true,
       }, content)
       if (PRIMITIVES !== null && typeof PRIMITIVES.FileTypeIcon === 'function') {
-        return frame(h(PRIMITIVES.FileTypeIcon, { path: String(name ?? ''), size: edge }))
+        return frame(h(SafeBoundary, { fallback }, h(PRIMITIVES.FileTypeIcon, { path: String(name ?? ''), size: edge })))
       }
-      return frame(h('svg', {
-        width: edge,
-        height: edge,
-        viewBox: '0 0 16 16',
-        fill: 'none',
-        stroke: 'currentColor',
-        'stroke-width': 1.2,
-        'stroke-linejoin': 'round',
-      }, [
-        h('path', { key: 'a', d: 'M4 1.6h5l3.4 3.4v9.4H4z' }),
-        h('path', { key: 'b', d: 'M9 1.6V5h3.4' }),
-      ]))
+      return frame(fallback)
     }
 
     // -------------------------------------------------------------- 控制器
@@ -829,6 +886,12 @@ window.__ModuleLoader__.load({
       let visibilityHandler = null
       let focusHandler = null
       let refreshing = false
+      // 递增请求序号：丢弃慢返回的过期异步响应，防止覆盖最新视图。
+      let diffSeq = 0
+      let stashDiffSeq = 0
+      let commitDiffSeq = 0
+      let appsSeq = 0
+      let historySeq = 0
 
       /**
        * 调用宿主端接口。
@@ -841,7 +904,10 @@ window.__ModuleLoader__.load({
         try {
           response = await fetch(`${API_PATH}/${action}`, {
             method: 'POST',
-            headers: { 'content-type': 'application/json' },
+            headers: {
+              'content-type': 'application/json',
+              'x-dsh-source-control': '1',
+            },
             body: JSON.stringify(payload ?? {}),
           })
         } catch (error) {
@@ -883,16 +949,22 @@ window.__ModuleLoader__.load({
       }
 
       /**
-       * 在仓库状态里查找一个文件条目。
+       * 在仓库状态里查找一个文件条目；对 MM 双状态文件优先匹配用户当前所在的分组。
        * @param {object | undefined} repo 仓库。
        * @param {string} filePath 相对路径。
+       * @param {boolean} [preferredStaged] 优先查找的一侧。
        * @returns {{ staged: boolean, status: string } | null} 条目。
        */
-      function findEntry(repo, filePath) {
+      function findEntry(repo, filePath, preferredStaged) {
         if (repo === undefined) return null
         const staged = (repo.staged ?? []).find(entry => entry.path === filePath)
-        if (staged !== undefined) return { staged: true, status: staged.status }
         const changed = (repo.changes ?? []).find(entry => entry.path === filePath)
+        if (preferredStaged === false) {
+          if (changed !== undefined) return { staged: false, status: changed.status }
+          if (staged !== undefined) return { staged: true, status: staged.status }
+          return null
+        }
+        if (staged !== undefined) return { staged: true, status: staged.status }
         if (changed !== undefined) return { staged: false, status: changed.status }
         return null
       }
@@ -959,7 +1031,7 @@ window.__ModuleLoader__.load({
               error: null,
             }
           })
-          syncSelectionAfterRefresh()
+          syncSelectionAfterRefresh({ reloadDiff: options.reloadDiff === true })
         } catch (error) {
           store.setState({ loading: false, error: error instanceof Error ? error.message : String(error) })
         } finally {
@@ -967,8 +1039,11 @@ window.__ModuleLoader__.load({
         }
       }
 
-      /** 扫描结束后校正右侧选中项。 */
-      function syncSelectionAfterRefresh() {
+      /**
+       * 扫描结束后校正右侧选中项。
+       * @param {{ reloadDiff?: boolean }} [options] 选项。
+       */
+      function syncSelectionAfterRefresh(options = {}) {
         const state = store.getState()
         const selection = state.selection
         if (selection === null) return
@@ -979,15 +1054,17 @@ window.__ModuleLoader__.load({
             store.setState({ selection: null, diff: null })
             return
           }
-          if (state.diff === null) void openStashDiff(repo, stash)
+          if (state.diff === null || options.reloadDiff === true) void openStashDiff(repo, stash)
           return
         }
-        const entry = findEntry(repo, selection.path)
+        const entry = findEntry(repo, selection.path, selection.staged)
         if (entry === null) {
           store.setState({ selection: null, diff: null })
           return
         }
-        if (entry.staged !== selection.staged || state.diff === null) void openDiff(repo, selection.path, entry.staged)
+        if (options.reloadDiff === true || entry.staged !== selection.staged || state.diff === null) {
+          void openDiff(repo, selection.path, entry.staged)
+        }
       }
 
       /** 聚焦/可见性自动刷新节流：4 秒内的重复触发会被丢弃。 */
@@ -1047,15 +1124,16 @@ window.__ModuleLoader__.load({
        * @param {string} key 操作键。
        * @param {() => Promise<any>} operation 动作。
        * @param {string} [successText] 成功提示。
+       * @param {{ reloadDiff?: boolean }} [options] 选项。
        * @returns {Promise<boolean>} 是否成功。
        */
-      async function run(repoPath, key, operation, successText) {
+      async function run(repoPath, key, operation, successText, options = {}) {
         const busyKey = `${repoPath}:${key}`
         store.setState(state => ({ busy: { ...state.busy, [busyKey]: true }, menu: null }))
         try {
           await operation()
           if (successText !== undefined && successText !== '') toast('success', successText)
-          await refresh()
+          await refresh({ reloadDiff: options.reloadDiff === true })
           return true
         } catch (error) {
           toast('error', error instanceof Error ? error.message : String(error))
@@ -1080,6 +1158,14 @@ window.__ModuleLoader__.load({
           touched: { ...state.touched, [repo.path]: true },
           overviewRepo: repo.path,
         }))
+      }
+
+      /**
+       * 仅选中仓库概览（不强行展开干净仓库的空白提交区）。
+       * @param {object} repo 仓库。
+       */
+      function selectOverview(repo) {
+        store.setState({ overviewRepo: repo.path })
       }
 
       /**
@@ -1274,6 +1360,8 @@ window.__ModuleLoader__.load({
        */
       async function openStashDiff(repo, stash) {
         const repoPath = repo.path
+        const seq = ++stashDiffSeq
+        diffSeq += 1
         store.setState({
           menu: null,
           overviewRepo: repoPath,
@@ -1299,7 +1387,8 @@ window.__ModuleLoader__.load({
         })
         try {
           const data = await call('stashDiff', { repo: repoPath, index: stash.index })
-          store.setState(state => (state.diff === null || state.diff.kind !== 'stash' || state.diff.ref !== stash.ref ? {} : {
+          if (seq !== stashDiffSeq) return
+          store.setState(state => (state.diff === null || state.diff.kind !== 'stash' || state.diff.repoPath !== repoPath || state.diff.ref !== stash.ref ? {} : {
             diff: {
               ...state.diff,
               loading: false,
@@ -1310,7 +1399,8 @@ window.__ModuleLoader__.load({
             },
           }))
         } catch (error) {
-          store.setState(state => (state.diff === null ? {} : {
+          if (seq !== stashDiffSeq) return
+          store.setState(state => (state.diff === null || state.diff.kind !== 'stash' || state.diff.repoPath !== repoPath || state.diff.ref !== stash.ref ? {} : {
             diff: { ...state.diff, loading: false, error: error instanceof Error ? error.message : String(error) },
           }))
         }
@@ -1355,10 +1445,12 @@ window.__ModuleLoader__.load({
       /**
        * 请求确认后丢弃改动。
        * @param {object} repo 仓库。
-       * @param {string[]} paths 相对路径；为空表示全部丢弃。
+       * @param {string[]} paths 相对路径；为空表示全部丢弃（工作区）。
+       * @param {boolean} [staged] 是否针对暂存区条目丢弃（保护 MM 文件另一侧）。
        */
-      function discard(repo, paths) {
+      function discard(repo, paths, staged) {
         const all = paths === undefined || paths.length === 0
+        const isStaged = all ? false : staged === true
         const targets = all ? (repo.changes ?? []).map(entry => entry.path) : paths
         if (targets.length === 0) return
         store.setState({
@@ -1368,9 +1460,9 @@ window.__ModuleLoader__.load({
             confirmLabel: runtime.t('confirmDiscard'),
             tone: 'danger',
             action: () => run(repo.path, 'discard', async () => {
-              await call('discard', { repo: repo.path, paths: targets })
+              await call('discard', { repo: repo.path, paths: targets, staged: isStaged })
               toast('success', runtime.t('discarded'))
-            }),
+            }, undefined, { reloadDiff: true }),
           },
         })
       }
@@ -1481,6 +1573,25 @@ window.__ModuleLoader__.load({
             action: () => run(repo.path, 'rebase-abort', async () => {
               await call('rebaseAbort', { repo: repo.path })
               toast('success', runtime.t('rebaseAborted'))
+            }),
+          },
+        })
+      }
+
+      /**
+       * 请求确认后中止合并。
+       * @param {object} repo 仓库。
+       */
+      function mergeAbort(repo) {
+        store.setState({
+          confirm: {
+            title: runtime.t('abortMergeTitle'),
+            message: runtime.t('abortMergeMessage'),
+            confirmLabel: runtime.t('abortMerge'),
+            tone: 'danger',
+            action: () => run(repo.path, 'merge-abort', async () => {
+              await call('mergeAbort', { repo: repo.path })
+              toast('success', runtime.t('mergeAborted'))
             }),
           },
         })
@@ -1620,6 +1731,7 @@ window.__ModuleLoader__.load({
             repoPath: repo.path,
             repoName: repo.name,
             branch: repo.branch,
+            query: '',
             commits: [],
             hasMore: false,
             loading: true,
@@ -1632,35 +1744,40 @@ window.__ModuleLoader__.load({
             diff: null,
           },
         })
-        await loadHistory(repo, { reset: true })
+        await loadHistory(repo, { reset: true, query: '' })
       }
 
       /**
        * 载入一页提交历史。
        * @param {object} repo 仓库。
-       * @param {{ reset?: boolean }} [options] 选项。
+       * @param {{ reset?: boolean, query?: string }} [options] 选项。
        */
       async function loadHistory(repo, options = {}) {
         const current = store.getState().history
         if (current === null || current.repoPath !== repo.path) return
         const reset = options.reset === true
+        const query = options.query !== undefined ? String(options.query).trim() : (current.query ?? '')
         const skip = reset ? 0 : current.commits.length
+        const seq = ++historySeq
         store.setState(state => (state.history === null ? {} : {
-          history: { ...state.history, loading: reset, loadingMore: !reset, error: null },
+          history: { ...state.history, query, loading: reset, loadingMore: !reset, error: null },
         }))
         try {
           const data = await call('history', {
             repo: repo.path,
-            limit: reset ? 30 : 30,
+            limit: 30,
             skip,
             includeMerges: !store.getState().historyHideMerges,
+            query,
           })
+          if (seq !== historySeq) return
           store.setState(state => {
             if (state.history === null || state.history.repoPath !== repo.path) return {}
             const page = Array.isArray(data?.commits) ? data.commits : []
             return {
               history: {
                 ...state.history,
+                query,
                 commits: reset ? page : [...state.history.commits, ...page],
                 hasMore: data?.hasMore === true,
                 loading: false,
@@ -1671,14 +1788,27 @@ window.__ModuleLoader__.load({
             }
           })
         } catch (error) {
+          if (seq !== historySeq) return
           store.setState(state => (state.history === null ? {} : {
             history: { ...state.history, loading: false, loadingMore: false, error: error instanceof Error ? error.message : String(error) },
           }))
         }
       }
 
+      /**
+       * 提交历史全库搜索（回车触发）。
+       * @param {string} query 关键词。
+       */
+      async function searchHistory(query) {
+        const current = store.getState().history
+        if (current === null) return
+        await loadHistory({ path: current.repoPath, name: current.repoName }, { reset: true, query })
+      }
+
       /** 关闭提交历史视图。 */
       function closeHistory() {
+        historySeq += 1
+        commitDiffSeq += 1
         store.setState({ history: null })
       }
 
@@ -1690,7 +1820,7 @@ window.__ModuleLoader__.load({
       }
 
       /**
-       * 刷新历史视图（保留已加载条数）。
+       * 刷新历史视图（保留已加载条数与搜索词）。
        * @param {object} [repo] 仓库；省略时用当前历史视图的仓库。
        */
       async function refreshHistory(repo) {
@@ -1698,9 +1828,12 @@ window.__ModuleLoader__.load({
         if (current === null) return
         const target = repo ?? { path: current.repoPath, name: current.repoName }
         const size = Math.max(30, current.commits.length)
+        const query = current.query ?? ''
+        const seq = ++historySeq
         try {
-          const data = await call('history', { repo: target.path, limit: size, skip: 0, includeMerges: !store.getState().historyHideMerges })
-          store.setState(state => (state.history === null ? {} : {
+          const data = await call('history', { repo: target.path, limit: size, skip: 0, includeMerges: !store.getState().historyHideMerges, query })
+          if (seq !== historySeq) return
+          store.setState(state => (state.history === null || state.history.repoPath !== target.path ? {} : {
             history: {
               ...state.history,
               commits: Array.isArray(data?.commits) ? data.commits : [],
@@ -1710,6 +1843,7 @@ window.__ModuleLoader__.load({
             },
           }))
         } catch (error) {
+          if (seq !== historySeq) return
           store.setState(state => (state.history === null ? {} : {
             history: { ...state.history, error: error instanceof Error ? error.message : String(error) },
           }))
@@ -1765,13 +1899,15 @@ window.__ModuleLoader__.load({
         const current = store.getState().history
         if (current === null) return
         const isMerge = current.selectedIsMerge === true
+        const seq = ++commitDiffSeq
         store.setState(state => (state.history === null ? {} : {
           history: { ...state.history, diff: { loading: true, hash, path, text: '', error: null, added: 0, removed: 0, truncated: false } },
         }))
         try {
           const data = await call('commitDiff', { repo: current.repoPath, commit: hash, path, isMerge })
+          if (seq !== commitDiffSeq) return
           store.setState(state => {
-            if (state.history === null || state.history.diff === null || state.history.diff.path !== path) return {}
+            if (state.history === null || state.history.diff === null || state.history.diff.hash !== hash || state.history.diff.path !== path) return {}
             return {
               history: {
                 ...state.history,
@@ -1787,7 +1923,8 @@ window.__ModuleLoader__.load({
             }
           })
         } catch (error) {
-          store.setState(state => (state.history === null || state.history.diff === null ? {} : {
+          if (seq !== commitDiffSeq) return
+          store.setState(state => (state.history === null || state.history.diff === null || state.history.diff.hash !== hash || state.history.diff.path !== path ? {} : {
             history: { ...state.history, diff: { ...state.history.diff, loading: false, error: error instanceof Error ? error.message : String(error) } },
           }))
         }
@@ -1893,14 +2030,17 @@ window.__ModuleLoader__.load({
        * @param {string} relativePath 相对路径。
        */
       async function loadApplications(repo, relativePath) {
+        const seq = ++appsSeq
         const same = menu => menu !== null && menu.repoPath === repo.path && menu.path === relativePath
         try {
           const result = await call('fileApplications', { repo: repo.path, path: relativePath })
+          if (seq !== appsSeq) return
           const current = store.getState().contextMenu
           if (!same(current)) return
           const list = Array.isArray(result?.applications) ? result.applications : []
           store.setState({ contextMenu: { ...current, applications: list } })
         } catch {
+          if (seq !== appsSeq) return
           const current = store.getState().contextMenu
           if (!same(current)) return
           store.setState({ contextMenu: { ...current, applications: [] } })
@@ -1908,20 +2048,23 @@ window.__ModuleLoader__.load({
       }
 
       /**
-       * 打开文件行右键菜单。
+       * 打开文件行右键菜单（显式传入所在分组 staged，避免 MM 文件错判）。
        * @param {object} repo 仓库。
        * @param {{ path: string, status: string }} entry 文件条目。
        * @param {{ x: number, y: number }} position 位置。
+       * @param {boolean} [staged] 所在分组是否为暂存区。
        */
-      function openContextMenu(repo, entry, position) {
+      function openContextMenu(repo, entry, position, staged) {
         const absolutePath = absolutePathOf(repo.path, entry.path)
-        const found = findEntry(repo, entry.path)
+        const resolvedStaged = typeof staged === 'boolean'
+          ? staged
+          : findEntry(repo, entry.path)?.staged === true
         store.setState({
           contextMenu: {
             repoPath: repo.path,
             path: entry.path,
             status: entry.status,
-            staged: found?.staged === true,
+            staged: resolvedStaged,
             absolutePath,
             sessionId: sessionTarget(absolutePath),
             x: position.x,
@@ -2094,7 +2237,7 @@ window.__ModuleLoader__.load({
           hunkIndex: hunk.index,
           hunkHeader: hunk.header,
           action,
-        }))
+        }), undefined, { reloadDiff: true })
         if (action !== 'discard') {
           await perform()
           return
@@ -2120,7 +2263,7 @@ window.__ModuleLoader__.load({
       async function applySelectedLines(repo, diff, hunk, action) {
         const selection = store.getState().diffSelection
         if (selection === null || selection.hunkIndex !== hunk.index || selection.lines.length === 0) return
-        await run(repo.path, `patch-${action}-lines`, () => call('applyPatch', {
+        const ok = await run(repo.path, `patch-${action}-lines`, () => call('applyPatch', {
           repo: repo.path,
           path: diff.path,
           staged: diff.staged === true,
@@ -2128,8 +2271,8 @@ window.__ModuleLoader__.load({
           hunkHeader: hunk.header,
           action,
           lines: selection.lines,
-        }))
-        store.setState({ diffSelection: null })
+        }), undefined, { reloadDiff: true })
+        if (ok) store.setState({ diffSelection: null })
       }
 
       /**
@@ -2193,17 +2336,21 @@ window.__ModuleLoader__.load({
        */
       async function openDiff(repo, filePath, staged) {
         const repoPath = repo.path
+        const isStaged = staged === true
+        const seq = ++diffSeq
+        stashDiffSeq += 1
         store.setState({
           menu: null,
           overviewRepo: repoPath,
           history: null,
-          selection: { kind: 'file', repoPath, path: filePath, staged },
+          selection: { kind: 'file', repoPath, path: filePath, staged: isStaged },
           diffSelection: null,
-          diff: { loading: true, repoPath, repoName: repo.name, path: filePath, staged, text: '', error: null, added: 0, removed: 0, isUntracked: false, truncated: false },
+          diff: { loading: true, repoPath, repoName: repo.name, path: filePath, staged: isStaged, text: '', error: null, added: 0, removed: 0, isUntracked: false, truncated: false },
         })
         try {
-          const data = await call('diff', { repo: repoPath, path: filePath, staged })
-          store.setState(state => (state.diff === null || state.diff.path !== filePath ? {} : {
+          const data = await call('diff', { repo: repoPath, path: filePath, staged: isStaged })
+          if (seq !== diffSeq) return
+          store.setState(state => (state.diff === null || state.diff.kind === 'stash' || state.diff.repoPath !== repoPath || state.diff.path !== filePath || state.diff.staged !== isStaged ? {} : {
             diff: {
               ...state.diff,
               loading: false,
@@ -2212,11 +2359,15 @@ window.__ModuleLoader__.load({
               removed: data?.removed ?? 0,
               isUntracked: data?.isUntracked === true,
               truncated: data?.truncated === true,
+              binary: data?.binary === true,
               patchable: data?.patchable === true,
             },
           }))
         } catch (error) {
-          store.setState(state => (state.diff === null ? {} : { diff: { ...state.diff, loading: false, error: error instanceof Error ? error.message : String(error) } }))
+          if (seq !== diffSeq) return
+          store.setState(state => (state.diff === null || state.diff.kind === 'stash' || state.diff.repoPath !== repoPath || state.diff.path !== filePath || state.diff.staged !== isStaged ? {} : {
+            diff: { ...state.diff, loading: false, error: error instanceof Error ? error.message : String(error) },
+          }))
         }
       }
 
@@ -2246,6 +2397,7 @@ window.__ModuleLoader__.load({
         refresh,
         dispose,
         toggleRepo,
+        selectOverview,
         setAllExpanded,
         setOnlyChanged,
         toggleStashGroup,
@@ -2277,6 +2429,7 @@ window.__ModuleLoader__.load({
         setPullStrategy,
         rebaseContinue,
         rebaseAbort,
+        mergeAbort,
         transport,
         generateMessage,
         openBranches,
@@ -2287,6 +2440,7 @@ window.__ModuleLoader__.load({
         closeHistory,
         loadMoreHistory,
         refreshHistory,
+        searchHistory,
         setHideMerges,
         selectCommit,
         openCommitFile,
@@ -2422,28 +2576,31 @@ window.__ModuleLoader__.load({
     // ------------------------------------------------------------------ 样式
 
     const STYLES = `
-.dsc-root{--dsc-bg:var(--dsw-alias-bg-base,#fafafa);--dsc-surface:var(--dsw-alias-bg-layer-1,#fff);--dsc-surface-2:var(--dsw-alias-bg-layer-2,#f4f4f5);--dsc-surface-3:var(--dsw-alias-bg-layer-3,var(--dsw-alias-bg-layer-2,#efefef));--dsc-border:var(--dsw-alias-border-l1,rgba(0,0,0,.08));--dsc-border-strong:var(--dsw-alias-border-l2,rgba(0,0,0,.16));--dsc-text:var(--dsw-alias-label-primary,#1f2328);--dsc-dim:var(--dsw-alias-label-secondary,#57606a);--dsc-faint:var(--dsw-alias-label-tertiary,#8b949e);--dsc-accent:var(--dsw-alias-brand-primary,#3b82f6);--dsc-ok:var(--dsw-alias-state-success-primary,#1a7f37);--dsc-warn:var(--dsw-alias-state-warn-primary,#9a6700);--dsc-danger:var(--dsw-alias-state-error-primary,#cf222e);--dsc-info:var(--dsc-accent);--dsc-conflict:var(--dsw-static-amber-600,#9a6700);--dsc-hover:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.05));--dsc-active:var(--dsw-alias-interactive-bg-active,var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.07)));--dsc-mono:ui-monospace,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace;--dsc-radius:var(--dsw-radius-md,8px);position:relative;display:flex;flex-direction:column;height:100%;min-height:0;background:var(--dsc-bg);color:var(--dsc-text);font-size:12px;line-height:1.5;overflow:hidden}
-.dsc-topbar{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:8px 14px 6px;border-bottom:1px solid var(--dsc-border);background:var(--dsc-surface)}
+.dsc-root{--dsc-bg:var(--dsw-alias-bg-base,#fafafa);--dsc-surface:var(--dsw-alias-bg-layer-1,#fff);--dsc-surface-2:var(--dsw-alias-bg-layer-2,#f4f4f5);--dsc-surface-3:var(--dsw-alias-bg-layer-3,var(--dsw-alias-bg-layer-2,#efefef));--dsc-border:var(--dsw-alias-border-l1,rgba(0,0,0,.08));--dsc-border-strong:var(--dsw-alias-border-l2,rgba(0,0,0,.16));--dsc-text:var(--dsw-alias-label-primary,#1f2328);--dsc-dim:var(--dsw-alias-label-secondary,#57606a);--dsc-faint:var(--dsw-alias-label-tertiary,#8b949e);--dsc-accent:var(--dsw-alias-brand-primary,#3b82f6);--dsc-on-primary:var(--dsw-alias-label-primary-foreground,var(--dsw-alias-brand-primary-invert,var(--dsw-alias-label-primary-inverted,#fff)));--dsc-ok:var(--dsw-alias-state-success-primary,#1a7f37);--dsc-warn:var(--dsw-alias-state-warn-primary,#9a6700);--dsc-danger:var(--dsw-alias-state-error-primary,#cf222e);--dsc-diff-add:var(--dsw-alias-file-diff-added-marker,var(--dsw-alias-state-success-primary,light-dark(#1a7f37,#56d364)));--dsc-diff-del:var(--dsw-alias-file-diff-deleted-marker,var(--dsw-alias-state-error-primary,light-dark(#cf222e,#ff7b72)));--dsc-info:var(--dsc-accent);--dsc-conflict:var(--dsw-static-amber-600,#9a6700);--dsc-hover:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.05));--dsc-active:var(--dsw-alias-interactive-bg-active,var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.07)));--dsc-mono:ui-monospace,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace;--dsc-radius:var(--dsw-radius-md,8px);position:relative;display:flex;flex-direction:column;height:100%;min-height:0;background:var(--dsc-bg);color:var(--dsc-text);font-size:12px;line-height:1.5;overflow:hidden}
+.dsc-topbar{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:8px 14px;border-bottom:1px solid var(--dsc-border);background:var(--dsc-surface)}
 .dsc-title{font-size:13px;font-weight:600;letter-spacing:.2px}
-.dsc-total{min-width:18px;height:17px;padding:0 5px;border-radius:9px;background:var(--dsc-accent);color:var(--dsw-alias-label-on-color,#fff);font-size:10px;line-height:17px;text-align:center;font-variant-numeric:tabular-nums}
+.dsc-total{min-width:18px;height:18px;padding:0 6px;border-radius:9px;background:var(--dsc-accent);color:var(--dsc-on-primary);font-size:10px;font-weight:600;line-height:18px;text-align:center;font-variant-numeric:tabular-nums}
+.dsc-total.dsc-total-zero{background:var(--dsc-surface-2);color:var(--dsc-faint);border:1px solid var(--dsc-border-strong);line-height:16px}
 .dsc-spacer{flex:1}
-.dsc-select{height:23px;max-width:240px;padding:0 6px;border:1px solid var(--dsc-border-strong);border-radius:6px;background:var(--dsc-surface-2);color:var(--dsc-text);font:inherit;font-size:11.5px}
+.dsc-select{height:26px;max-width:240px;padding:0 8px;border:1px solid var(--dsc-border-strong);border-radius:6px;background:var(--dsc-surface-2);color:var(--dsc-text);font:inherit;font-size:11.5px}
 .dsc-select:focus-visible{outline:2px solid var(--dsc-accent);outline-offset:1px}
-.dsc-summary{flex:none;display:flex;align-items:center;gap:8px;padding:0 14px 8px;border-bottom:1px solid var(--dsc-border);background:var(--dsc-surface);color:var(--dsc-faint);font-size:11px;flex-wrap:wrap}
+.dsc-left-foot{flex:none;display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:6px 10px;border-top:1px solid var(--dsc-border);background:var(--dsc-surface);color:var(--dsc-faint);font-size:10.5px}
 .dsc-dot{width:3px;height:3px;border-radius:50%;background:currentColor}
-.dsc-iconbtn{display:inline-flex;align-items:center;justify-content:center;width:23px;height:23px;padding:0;border:0;border-radius:5px;background:transparent;color:var(--dsc-dim);cursor:pointer}
+.dsc-iconbtn{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:0;border-radius:5px;background:transparent;color:var(--dsc-dim);cursor:pointer}
+.dsc-topbar .dsc-iconbtn{width:26px;height:26px}
 .dsc-iconbtn:hover:not(:disabled){background:var(--dsc-hover);color:var(--dsc-text)}
 .dsc-iconbtn:disabled{opacity:.4;cursor:default}
 .dsc-iconbtn.dsc-on{background:var(--dsc-hover);color:var(--dsc-accent)}
 .dsc-iconbtn.dsc-danger:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-danger,rgba(207,34,46,.12));color:var(--dsc-danger)}
-.dsc-btn{height:24px;padding:0 10px;border:1px solid var(--dsc-border-strong);border-radius:6px;background:var(--dsc-surface-2);color:var(--dsc-text);font:inherit;font-size:11.5px;cursor:pointer;display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.dsc-btn{height:26px;padding:0 10px;border:1px solid var(--dsc-border-strong);border-radius:6px;background:var(--dsc-surface-2);color:var(--dsc-text);font:inherit;font-size:11.5px;cursor:pointer;display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
 .dsc-btn:hover:not(:disabled){background:var(--dsc-hover)}
 .dsc-btn:disabled{opacity:.5;cursor:default}
 .dsc-btn.dsc-btn-danger{border-color:var(--dsc-danger);color:var(--dsc-danger)}
 .dsc-btn.dsc-btn-danger:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-danger,rgba(207,34,46,.12))}
 .dsc-main{flex:1;min-height:0;display:flex;align-items:stretch}
-.dsc-left{flex:none;display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--dsc-border);background:var(--dsc-surface)}
-.dsc-left-head{flex:none;display:flex;align-items:center;gap:6px;padding:6px 8px 4px;color:var(--dsc-faint);font-size:11px}
+.dsc-left{flex:none;display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--dsc-border-strong);background:var(--dsc-surface)}
+.dsc-left-head{flex:none;display:flex;align-items:center;gap:6px;padding:6px 4px 4px;color:var(--dsc-dim);font-size:11px;font-weight:600}
+.dsc-left-actions{display:inline-flex;align-items:center;gap:1px;margin-left:auto}
 .dsc-left-scroll{flex:1;min-height:0;overflow:auto;padding:0 8px 12px}
 .dsc-resizer{flex:none;width:5px;cursor:col-resize;background:transparent;transition:background .1s}
 .dsc-resizer:hover,.dsc-resizer:active{background:var(--dsc-border-strong)}
@@ -2458,7 +2615,7 @@ window.__ModuleLoader__.load({
 .dsc-rebase-detail{color:var(--dsc-dim);white-space:nowrap}
 .dsc-rebase-files{min-width:0;flex:1;font-family:var(--dsc-mono);font-size:10.5px;color:var(--dsc-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dsc-rebase-actions{display:flex;align-items:center;gap:6px;margin-left:auto}
-.dsc-repo-name{font-weight:600;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:42%}
+.dsc-repo-name{flex:1 1 auto;min-width:0;font-weight:600;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dsc-tag{flex:none;font-size:9.5px;color:var(--dsc-faint);border:1px solid var(--dsc-border);border-radius:4px;padding:0 4px;line-height:14px;white-space:nowrap}
 .dsc-branch{display:inline-flex;align-items:center;gap:3px;font-family:var(--dsc-mono);font-size:11px;color:var(--dsc-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 .dsc-branch.dsc-dirty{color:var(--dsc-warn)}
@@ -2471,7 +2628,7 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
 .dsc-history{display:flex;flex-direction:column;min-height:0;height:100%}
 .dsc-history-search{flex:1;min-width:120px;max-width:280px;height:24px}
 .dsc-history-body{flex:1;min-height:0;display:flex;align-items:stretch}
-.dsc-commit-list{flex:none;width:320px;min-height:0;overflow:auto;border-right:1px solid var(--dsc-border);background:var(--dsc-surface)}
+.dsc-commit-list{flex:none;width:clamp(220px,32%,340px);min-height:0;overflow:auto;border-right:1px solid var(--dsc-border);background:var(--dsc-surface)}
 .dsc-commit-row{padding:6px 8px;border-bottom:1px solid var(--dsc-border);cursor:pointer}
 .dsc-commit-row:hover{background:var(--dsc-hover)}
 .dsc-commit-row.dsc-commit-active{background:var(--dsc-active)}
@@ -2487,20 +2644,24 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
 .dsc-commit-diff{flex:1;min-height:0;display:flex;flex-direction:column}
 .dsc-commit-diff-body{flex:1;min-height:0;overflow:auto;font-family:var(--dsc-mono);font-size:11.5px;line-height:1.55;background:var(--dsc-surface)}
 .dsc-ahead{font-family:var(--dsc-mono);font-size:10px;color:var(--dsc-faint);white-space:nowrap}
-.dsc-head-actions{display:flex;align-items:center;gap:1px;margin-left:auto}
+.dsc-head-actions{display:flex;align-items:center;gap:1px;margin-left:auto;flex:none}
+.dsc-head-quick{display:none;align-items:center;gap:1px}
+.dsc-repo-head:hover .dsc-head-quick,.dsc-repo-head:focus-within .dsc-head-quick{display:inline-flex}
 .dsc-body{border-top:1px solid var(--dsc-border);padding:7px 7px 9px;background:var(--dsc-surface)}
 .dsc-commit-box{position:relative}
-.dsc-textarea{width:100%;box-sizing:border-box;min-height:52px;max-height:106px;resize:none;overflow-y:hidden;background:var(--dsc-surface-2);border:1px solid var(--dsc-border);border-radius:6px;color:var(--dsc-text);font-family:inherit;font-size:12px;line-height:18px;padding:7px 8px;outline:none}
+.dsc-textarea{width:100%;box-sizing:border-box;min-height:52px;max-height:106px;resize:none;overflow-y:hidden;background:var(--dsw-specific-input-major,var(--dsc-surface-2));border:1px solid var(--dsc-border-strong);border-radius:6px;color:var(--dsc-text);font-family:inherit;font-size:12px;line-height:18px;padding:7px 8px;outline:none}
 .dsc-textarea::placeholder{color:var(--dsc-faint)}
-.dsc-textarea:focus{border-color:var(--dsc-accent)}
-.dsc-commit-row{display:flex;align-items:stretch;gap:6px;margin-top:6px}
+.dsc-textarea:focus{border-color:var(--dsc-accent);box-shadow:0 0 0 2px var(--dsw-alias-bg-multi-select,rgba(59,130,246,.16))}
+.dsc-commit-bar{display:flex;align-items:stretch;gap:6px;margin-top:6px}
 .dsc-split{display:flex;flex:1;min-width:0;position:relative}
-.dsc-primary{flex:1;min-width:0;display:inline-flex;align-items:center;justify-content:center;height:26px;border:0;border-radius:6px 0 0 6px;background:var(--dsw-alias-button-primary-fill,var(--dsc-accent));color:var(--dsw-alias-label-on-color,#fff);font:inherit;font-size:11.5px;font-weight:600;cursor:pointer;padding:0 10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dsc-primary{flex:1;min-width:0;display:inline-flex;align-items:center;justify-content:center;height:26px;border:0;border-radius:6px 0 0 6px;background:var(--dsw-alias-button-primary-fill,var(--dsc-accent));color:var(--dsc-on-primary);font:inherit;font-size:11.5px;font-weight:600;cursor:pointer;padding:0 10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dsc-primary:hover:not(:disabled){background:var(--dsw-alias-button-primary-hover,var(--dsc-accent))}
-.dsc-primary:disabled{background:var(--dsc-surface-3);color:var(--dsc-faint);cursor:default}
-.dsc-caret{width:24px;height:26px;border:0;border-left:1px solid var(--dsc-border-strong);border-radius:0 6px 6px 0;background:var(--dsw-alias-button-primary-fill,var(--dsc-accent));color:var(--dsw-alias-label-on-color,#fff);cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
+.dsc-primary:disabled{background:var(--dsc-surface-3);color:var(--dsc-faint);border:1px solid var(--dsc-border-strong);border-right:0;cursor:default}
+.dsc-caret{width:24px;height:26px;border:0;border-left:1px solid var(--dsc-border-strong);border-radius:0 6px 6px 0;background:var(--dsw-alias-button-primary-fill,var(--dsc-accent));color:var(--dsc-on-primary);cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
 .dsc-caret:hover:not(:disabled){background:var(--dsw-alias-button-primary-hover,var(--dsc-accent))}
-.dsc-caret:disabled{background:var(--dsc-surface-3);color:var(--dsc-faint);cursor:default}
+.dsc-caret:disabled{background:var(--dsc-surface-3);color:var(--dsc-faint);border:1px solid var(--dsc-border-strong);cursor:default}
+.dsc-caret.dsc-caret-secondary{background:var(--dsc-surface-2);color:var(--dsc-dim);border:1px solid var(--dsc-border-strong)}
+.dsc-caret.dsc-caret-secondary:hover:not(:disabled){background:var(--dsc-hover);color:var(--dsc-text)}
 .dsc-menu{position:absolute;z-index:20;top:calc(100% + 4px);left:0;min-width:186px;padding:4px;border:1px solid var(--dsc-border-strong);border-radius:7px;background:var(--dsc-surface);box-shadow:0 10px 28px rgba(0,0,0,.18)}
 .dsc-menu.dsc-menu-right{left:auto;right:0}
 .dsc-menu-item{display:flex;align-items:center;gap:7px;width:100%;padding:5px 8px;border:0;border-radius:5px;background:transparent;color:var(--dsc-text);font:inherit;font-size:11.5px;text-align:left;cursor:pointer}
@@ -2509,7 +2670,7 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
 .dsc-menu-danger:hover{background:var(--dsw-alias-interactive-bg-hover-danger,var(--dsc-hover))}
 .dsc-menu-sep{height:1px;margin:4px 2px;background:var(--dsc-border)}
 .dsc-group{margin-top:6px}
-.dsc-group-head{display:flex;align-items:center;gap:6px;height:22px;padding:0 4px;color:var(--dsc-dim);font-size:11px;font-weight:600}
+.dsc-group-head{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:6px;height:24px;padding:0 4px;background:var(--dsc-surface);color:var(--dsc-dim);font-size:11px;font-weight:600}
 .dsc-count{min-width:16px;height:15px;padding:0 4px;border-radius:8px;background:var(--dsc-surface-3);color:var(--dsc-dim);font-size:9.5px;line-height:15px;text-align:center;font-variant-numeric:tabular-nums}
 .dsc-group-actions{display:none;align-items:center;gap:1px;margin-left:auto}
 .dsc-group:hover .dsc-group-actions{display:flex}
@@ -2528,20 +2689,25 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
 .dsc-file-actions{display:none;align-items:center;gap:1px;margin-left:auto}
 .dsc-file:hover .dsc-file-actions{display:flex}
 .dsc-ficon{flex:none;display:inline-flex;align-items:center;justify-content:center}
-.dsc-counts{flex:none;display:inline-flex;align-items:center;gap:4px;margin-left:auto;font-family:var(--dsc-mono);font-size:10px;font-variant-numeric:tabular-nums}
+.dsc-file-nested{position:relative}
+.dsc-file-nested::before{content:'';position:absolute;top:0;bottom:0;left:var(--dsc-guide-x,10px);width:1px;background:var(--dsc-border)}
+.dsc-counts{flex:none;display:inline-flex;align-items:center;gap:5px;margin-left:auto;font-family:var(--dsc-mono);font-size:10.5px;font-weight:500;font-variant-numeric:tabular-nums}
 .dsc-counts+.dsc-st{margin-left:4px}
-.dsc-count-add{color:var(--dsc-ok)}
-.dsc-count-del{color:var(--dsc-danger)}
+.dsc-count-add{color:var(--dsc-diff-add)}
+.dsc-count-del{color:var(--dsc-diff-del)}
 .dsc-line-mark{flex:none;width:12px;text-align:center;font-size:9.5px;line-height:1;color:var(--dsc-info);user-select:none}
 .dsc-line-mark-active{cursor:pointer;opacity:.55}
 .dsc-line-mark-active:hover{opacity:1}
 .dsc-line-selected{background:var(--dsw-alias-bg-multi-select,rgba(59,130,246,.16))}
-.dsc-hunk-row{align-items:center;gap:10px}
+.dsc-hunk-row{align-items:center;gap:10px;color:var(--dsc-info);background:var(--dsc-surface-2)}
 .dsc-hunk-actions{position:sticky;right:0;display:inline-flex;align-items:center;gap:4px;padding:2px 8px;background:var(--dsc-surface-2);border-left:1px solid var(--dsc-border)}
 .dsc-mini{height:18px;padding:0 6px;border:1px solid var(--dsc-border-strong);border-radius:4px;background:var(--dsc-surface);color:var(--dsc-dim);font:inherit;font-size:10px;cursor:pointer;white-space:nowrap}
 .dsc-mini:hover{background:var(--dsc-hover);color:var(--dsc-text)}
 .dsc-mini-danger{color:var(--dsc-danger);border-color:var(--dsc-danger)}
-.dsc-context-menu{position:fixed;z-index:70;min-width:208px;padding:4px;border:1px solid var(--dsc-border-strong);border-radius:8px;background:var(--dsc-surface);box-shadow:0 12px 32px rgba(0,0,0,.28)}
+.dsc-context-menu{position:fixed;z-index:70;min-width:216px;max-height:calc(100vh - 16px);overflow:auto;padding:4px;border:1px solid var(--dsc-border-strong);border-radius:8px;background:var(--dsc-surface);box-shadow:0 12px 32px rgba(0,0,0,.28)}
+.dsc-menu-sub{padding:2px 0 2px 14px;border-left:1px solid var(--dsc-border);margin:2px 4px 4px 10px}
+.dsc-menu-sub-item{display:flex;align-items:center;gap:7px;width:100%;padding:4px 8px;border:0;border-radius:5px;background:transparent;color:var(--dsc-text);font:inherit;font-size:11.5px;text-align:left;cursor:pointer}
+.dsc-menu-sub-item:hover{background:var(--dsc-hover)}
 .dsc-list{max-height:240px;overflow:auto;margin:6px 0}
 .dsc-stash-head{cursor:pointer}
 .dsc-stash-chevron{display:inline-flex;flex:none;color:var(--dsc-faint)}
@@ -2554,7 +2720,7 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
 .dsc-switch[data-on='true']{background:var(--dsc-accent)}
 .dsc-switch::after{content:'';position:absolute;top:1.5px;left:1.5px;width:9px;height:9px;border-radius:50%;background:var(--dsc-surface);transition:transform .12s}
 .dsc-switch[data-on='true']::after{transform:translateX(10px)}
-.dsc-dir-row{display:flex;align-items:center;height:22px;padding:0 3px;color:var(--dsc-faint);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dsc-dir-row{display:flex;align-items:center;gap:5px;height:22px;padding:0 4px;color:var(--dsc-dim);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dsc-empty{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;height:100%;padding:24px;text-align:center;color:var(--dsc-dim)}
 .dsc-empty-title{font-size:13px;font-weight:600;color:var(--dsc-text)}
 .dsc-note{color:var(--dsc-faint);font-size:11px;padding:2px 4px}
@@ -2570,16 +2736,20 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
 .dsc-add .dsc-code{color:var(--dsw-alias-state-success-primary,var(--dsc-ok))}
 .dsc-del{background:var(--dsw-alias-file-diff-deleted-bg,rgba(207,34,46,.1))}
 .dsc-del .dsc-code{color:var(--dsw-alias-state-error-primary,var(--dsc-danger))}
-.dsc-hunk-row{color:var(--dsc-info);background:var(--dsc-surface-2)}
 .dsc-meta-row{color:var(--dsc-faint)}
-.dsc-overview{padding:16px 18px;display:flex;flex-direction:column;gap:10px;max-width:560px}
-.dsc-overview-title{font-size:13px;font-weight:600}
-.dsc-kv{display:grid;grid-template-columns:88px 1fr;gap:4px 10px;font-size:11.5px}
+.dsc-overview{padding:20px;display:flex;flex-direction:column;gap:12px;max-width:600px}
+.dsc-overview-card{padding:16px 18px;border:1px solid var(--dsc-border-strong);border-radius:var(--dsc-radius);background:var(--dsc-surface);display:flex;flex-direction:column;gap:12px}
+.dsc-overview-title{font-size:13.5px;font-weight:600}
+.dsc-overview-actions{display:flex;flex-wrap:wrap;gap:8px;padding-top:4px;border-top:1px solid var(--dsc-border)}
+.dsc-overview-stats{display:inline-flex;align-items:center;gap:6px;margin-left:8px;font-family:var(--dsc-mono);font-size:11px}
+.dsc-kv{display:grid;grid-template-columns:88px 1fr;gap:6px 12px;font-size:12px}
 .dsc-kv-key{color:var(--dsc-faint)}
-.dsc-kv-value{color:var(--dsc-text);word-break:break-word}
+.dsc-kv-value{color:var(--dsc-text);word-break:break-word;font-family:var(--dsc-mono);font-size:11.5px}
 .dsc-mask{position:absolute;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;background:var(--dsw-alias-bg-mask-1,rgba(0,0,0,.32))}
 .dsc-modal{width:min(520px,92%);max-height:82%;display:flex;flex-direction:column;border:1px solid var(--dsc-border-strong);border-radius:10px;background:var(--dsc-surface);box-shadow:0 18px 48px rgba(0,0,0,.28);padding:14px}
+.dsc-modal-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px}
 .dsc-modal-title{font-size:13px;font-weight:600;margin-bottom:6px}
+.dsc-modal-head .dsc-modal-title{margin-bottom:0}
 .dsc-modal-text{color:var(--dsc-dim);font-size:11.5px;margin-bottom:12px}
 .dsc-modal-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:10px}
 .dsc-dir-list{flex:1;min-height:80px;max-height:300px;overflow:auto;border:1px solid var(--dsc-border);border-radius:6px;background:var(--dsc-surface-2)}
@@ -2594,15 +2764,14 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
 .dsc-branch-item:hover{background:var(--dsc-hover)}
 .dsc-branch-item.dsc-current{color:var(--dsc-ok);cursor:default}
 .dsc-toasts{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);z-index:60;display:flex;flex-direction:column;gap:6px;align-items:center;pointer-events:none}
-.dsc-toast{max-width:520px;padding:6px 12px;border-radius:8px;font-size:11.5px;color:var(--dsw-alias-toast-label,var(--dsc-text));background:var(--dsw-alias-toast-bg,var(--dsc-surface));border:1px solid var(--dsc-border-strong);box-shadow:0 8px 24px rgba(0,0,0,.2);white-space:pre-wrap;word-break:break-word}
-.dsc-toast{background:light-dark(#ffffff,#24292f);color:light-dark(#1f2328,#eef1f4);border-color:light-dark(rgba(0,0,0,.14),rgba(255,255,255,.18))}
+.dsc-toast{max-width:520px;padding:6px 12px;border-radius:8px;font-size:11.5px;color:var(--dsw-alias-toast-label,light-dark(#1f2328,#eef1f4));background:var(--dsw-alias-toast-bg,light-dark(#ffffff,#24292f));border:1px solid var(--dsc-border-strong);box-shadow:0 8px 24px rgba(0,0,0,.2);white-space:pre-wrap;word-break:break-word}
 .dsc-toast.dsc-toast-success{background:light-dark(#eef8f0,#16301f);color:light-dark(#0f5c25,#b7f7c1);border-color:light-dark(#9ad3a9,#2f6b3a)}
 .dsc-toast.dsc-toast-error{background:light-dark(#fdecec,#4a1d1f);color:light-dark(#8f1d1d,#ffd7d5);border-color:light-dark(#f0a8a4,#a33a3a)}
 .dsc-radio{display:flex;align-items:center;gap:8px;width:100%;padding:6px 8px;border:1px solid transparent;border-radius:6px;background:transparent;color:var(--dsc-text);font:inherit;font-size:11.5px;text-align:left;cursor:pointer}
 .dsc-radio:hover{background:var(--dsc-hover)}
 .dsc-radio.dsc-radio-active{background:var(--dsc-active);border-color:var(--dsc-accent)}
 .dsc-radio-dot{flex:none;width:11px;height:11px;border-radius:50%;border:1.5px solid var(--dsc-border-strong)}
-.dsc-radio-dot[data-on='true']{border-color:var(--dsc-ok);background:var(--dsc-ok);box-shadow:inset 0 0 0 2px var(--dsc-surface)}
+.dsc-radio-dot[data-on='true']{border-color:var(--dsc-accent);background:var(--dsc-accent);box-shadow:inset 0 0 0 2px var(--dsc-surface)}
 .dsc-radio-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 `
 
@@ -2643,8 +2812,10 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
       return h('div', {
         role: 'button',
         tabIndex: 0,
-        className: `dsc-file${active ? ' dsc-file-active' : ''}`,
-        style: { paddingLeft: `${2 + depth * 12}px` },
+        className: `dsc-file${active ? ' dsc-file-active' : ''}${depth > 0 ? ' dsc-file-nested' : ''}`,
+        style: depth > 0
+          ? { paddingLeft: `${2 + depth * 12}px`, '--dsc-guide-x': `${6 + (depth - 1) * 12}px` }
+          : { paddingLeft: `${2 + depth * 12}px` },
         title: file.path,
         onClick: open,
         onKeyDown: event => {
@@ -2655,7 +2826,7 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
         },
         onContextMenu: event => {
           event.preventDefault()
-          controller.openContextMenu(repo, file, { x: event.clientX, y: event.clientY })
+          controller.openContextMenu(repo, file, { x: event.clientX, y: event.clientY }, staged)
         },
       },
         h(FileIcon, { key: 'icon', name: file.path }),
@@ -2676,7 +2847,7 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
         h('span', { key: 'actions', className: 'dsc-file-actions' },
           staged
             ? h(IconButton, { key: 'unstage', title: t('unstage'), onClick: () => { void controller.unstage(repo.path, [file.path]) } }, Icons.minus(13))
-            : h(IconButton, { key: 'discard', title: t('discard'), tone: 'dsc-danger', onClick: () => controller.discard(repo, [file.path]) }, Icons.undo(13)),
+            : h(IconButton, { key: 'discard', title: t('discard'), tone: 'dsc-danger', onClick: () => controller.discard(repo, [file.path], false) }, Icons.undo(13)),
           staged
             ? null
             : h(IconButton, { key: 'stage', title: t('stage'), onClick: () => { void controller.stage(repo.path, [file.path]) } }, Icons.plus(13))))
@@ -2695,7 +2866,7 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
       const actions = staged
         ? h(IconButton, { key: 'minus', title: t('unstageAll'), onClick: () => { void controller.unstageAll(repo.path) } }, Icons.minus(13))
         : [
-          h(IconButton, { key: 'discard', title: t('discardAll'), tone: 'dsc-danger', onClick: () => controller.discard(repo, []) }, Icons.undo(13)),
+          h(IconButton, { key: 'discard', title: t('discardAll'), tone: 'dsc-danger', onClick: () => controller.discard(repo, [], false) }, Icons.undo(13)),
           h(IconButton, { key: 'plus', title: t('stageAll'), onClick: () => { void controller.stageAll(repo.path) } }, Icons.plus(13)),
         ]
       return h('div', { className: 'dsc-group' },
@@ -2708,10 +2879,14 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
             return h('div', {
               key: `dir-${row.label}-${index}`,
               className: 'dsc-dir-row',
-              style: { paddingLeft: `${8 + row.depth * 12}px` },
-            }, `${row.label}/`)
+              style: { paddingLeft: `${6 + row.depth * 12}px` },
+            }, Icons.folder(12), `${row.label}/`)
           }
-          const active = selection !== null && selection.repoPath === repo.path && selection.path === row.file.path
+          const active = selection !== null
+            && selection.kind === 'file'
+            && selection.repoPath === repo.path
+            && selection.path === row.file.path
+            && selection.staged === staged
           return h(FileRow, {
             key: `file-${row.file.path}`,
             file: row.file,
@@ -2867,8 +3042,11 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
       const staged = repo.staged ?? []
       const changes = repo.changes ?? []
       const dirty = staged.length + changes.length > 0
-      const canCommit = dirty || (repo.ahead ?? 0) > 0
-      const primaryDisabled = !canCommit || busy('commit')
+      const hasAhead = (repo.ahead ?? 0) > 0
+      const syncOnly = !dirty && hasAhead
+      const anyBusy = busy('commit') || busy('sync') || busy('pull') || busy('push')
+      const primaryDisabled = (!dirty && !hasAhead) || busy('commit') || (syncOnly && busy('sync'))
+      const caretDisabled = anyBusy
       const isOverview = state.overviewRepo === repo.path
       const activeFile = state.selection !== null && state.selection.repoPath === repo.path ? state.selection.path : null
 
@@ -2890,7 +3068,7 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
         menuItem('fetch', t('fetch'), () => { void controller.transport(repo.path, 'fetch') }, Icons.refresh(12)),
         menuItem('push', t('push'), () => { void controller.transport(repo.path, 'push') }, Icons.push(12)),
         h('div', { key: 'sep', className: 'dsc-menu-sep' }),
-        menuItem('branches', t('branches'), () => { void controller.openBranches(repo) }, Icons.branch(12)))
+        menuItem('branches', t('switchBranch'), () => { void controller.openBranches(repo) }, Icons.branch(12)))
 
       const splitMenu = menu !== `${repo.path}:split` ? null : h('div', { className: 'dsc-menu' },
         menuItem('commit', t('commitOnly'), () => { void controller.commit(repo, {}) }),
@@ -2902,36 +3080,47 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
         menuItem('sync', t('sync'), () => { void controller.transport(repo.path, 'sync') }))
 
       const headActions = h('span', { key: 'actions', className: 'dsc-head-actions', onClick: event => event.stopPropagation() },
-        h(IconButton, { key: 'pull', title: t('pull'), disabled: busy('pull'), onClick: () => { void controller.transport(repo.path, 'pull') } }, Icons.pull(13)),
-        h(IconButton, { key: 'sync', title: t('sync'), disabled: busy('sync'), onClick: () => { void controller.transport(repo.path, 'sync') } }, Icons.sync(13)),
-        h(IconButton, { key: 'commit', title: t('commitOnly'), disabled: primaryDisabled, onClick: () => { void controller.commit(repo, { push: false }) } }, Icons.commit(13)),
-        h(IconButton, { key: 'history', title: t('viewHistory'), onClick: () => { void controller.openHistory(repo) } }, Icons.history(13)),
+        h('span', { key: 'quick', className: 'dsc-head-quick' },
+          h(IconButton, { key: 'pull', title: t('pull'), disabled: busy('pull'), onClick: () => { void controller.transport(repo.path, 'pull') } }, Icons.pull(13)),
+          h(IconButton, { key: 'sync', title: t('sync'), disabled: busy('sync'), onClick: () => { void controller.transport(repo.path, 'sync') } }, Icons.sync(13)),
+          h(IconButton, { key: 'commit', title: t('commitOnly'), disabled: !dirty || busy('commit'), onClick: () => { void controller.commit(repo, { push: false }) } }, Icons.commit(13)),
+          h(IconButton, { key: 'history', title: t('viewHistory'), onClick: () => { void controller.openHistory(repo) } }, Icons.history(13))),
         h('span', { key: 'more', style: { position: 'relative' } },
           h(IconButton, { title: t('more'), onClick: () => controller.openMenu(`${repo.path}:more`) }, Icons.more(13)),
           moreMenu))
 
+      const onHeadClick = () => {
+        if (!dirty && !expanded) controller.selectOverview(repo)
+        else controller.toggleRepo(repo)
+      }
       const head = h('div', {
         key: 'head',
         className: `dsc-repo-head${isOverview ? ' dsc-repo-active' : ''}`,
-        onClick: () => controller.toggleRepo(repo),
+        onClick: onHeadClick,
         role: 'button',
         tabIndex: 0,
         'aria-expanded': expanded,
         onKeyDown: event => {
           if (event.key === 'Enter' || event.key === ' ') {
             event.preventDefault()
-            controller.toggleRepo(repo)
+            onHeadClick()
           }
         },
       },
-        h('span', { key: 'chevron', style: { display: 'inline-flex', color: 'var(--dsc-faint)', transform: expanded ? 'rotate(90deg)' : 'none', transition: 'transform .12s' } }, Icons.chevron(12)),
+        h('span', {
+          key: 'chevron',
+          onClick: event => {
+            event.stopPropagation()
+            controller.toggleRepo(repo)
+          },
+          style: { display: 'inline-flex', flex: 'none', color: 'var(--dsc-faint)', transform: expanded ? 'rotate(90deg)' : 'none', transition: 'transform .12s' },
+        }, Icons.chevron(12)),
         h('span', { key: 'name', className: 'dsc-repo-name', title: repo.path }, repo.name),
-        h('span', { key: 'tag', className: 'dsc-tag' }, 'Git'),
         h('button', {
           key: 'branch',
           type: 'button',
           className: `dsc-branch${dirty ? ' dsc-dirty' : ''}`,
-          title: (repo.upstream === null || repo.upstream === undefined ? t('noUpstream') : `${repo.branch} → ${repo.upstream}`) + ` · ${t('branches')}`,
+          title: (repo.upstream === null || repo.upstream === undefined ? t('noUpstream') : `${repo.branch} → ${repo.upstream}`) + ` · ${t('switchBranch')}`,
           // 阻止冒泡：点分支名只开分支弹窗，不折叠/展开卡片。
           onClick: event => {
             event.stopPropagation()
@@ -2941,7 +3130,7 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
         (repo.ahead ?? 0) > 0 ? h('span', { key: 'ahead', className: 'dsc-ahead' }, `↑${repo.ahead}`) : null,
         headActions)
 
-      // 输入框自身不再放 AI 按钮：唯一入口是下方「提交和同步」旁的那个 ✨。
+      // 输入框自身不再放 AI 按钮：唯一入口是下方「提交和同步」旁的那个单色星标按钮。
       const commitBox = h('div', { key: 'commit', className: 'dsc-commit-box' },
         h(CommitInput, {
           key: 'input',
@@ -2951,21 +3140,27 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
           onSubmit: () => { void controller.commit(repo, { push: false }) },
         }))
 
+      const primaryLabel = busy('commit') || (syncOnly && busy('sync'))
+        ? '…'
+        : (syncOnly ? t('syncAhead', { count: repo.ahead }) : t('commitAndSync'))
       const splitButton = h('div', { className: 'dsc-split' },
         h('button', {
           key: 'primary',
           type: 'button',
           className: 'dsc-primary',
           disabled: primaryDisabled,
-          onClick: () => { void controller.commit(repo, { sync: true }) },
-        }, busy('commit') ? '…' : t('commitAndSync')),
+          onClick: () => {
+            if (syncOnly) void controller.transport(repo.path, 'sync')
+            else void controller.commit(repo, { sync: true })
+          },
+        }, primaryLabel),
         h('button', {
           key: 'caret',
           type: 'button',
-          className: 'dsc-caret',
+          className: `dsc-caret${primaryDisabled ? ' dsc-caret-secondary' : ''}`,
           title: t('more'),
           'aria-label': t('more'),
-          disabled: primaryDisabled,
+          disabled: caretDisabled,
           onClick: () => controller.openMenu(`${repo.path}:split`),
         }, Icons.chevron(11, true)),
         splitMenu)
@@ -2976,13 +3171,14 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
         className: 'dsc-btn',
         disabled: generating || state.hasModel !== true,
         title: t('generate'),
+        'aria-label': t('generate'),
         onClick: () => { void controller.generateMessage(repo) },
-      }, Icons.sparkle(12), generating ? t('generating') : '✨')
+      }, Icons.sparkle(13), generating ? t('generating') : null)
 
       const body = !expanded ? null : h('div', { key: 'body', className: 'dsc-body' },
         repo.error === undefined ? null : h('div', { key: 'error', className: 'dsc-error' }, `${t('loadFailed')}: ${repo.error}`),
         commitBox,
-        h('div', { key: 'row', className: 'dsc-commit-row' }, splitButton, aiButton),
+        h('div', { key: 'row', className: 'dsc-commit-bar' }, splitButton, aiButton),
         h(ChangeGroup, { key: 'staged', title: t('stagedGroup'), entries: staged, staged: true, view: state.view, selection: state.selection, repo, controller, t }),
         h(ChangeGroup, { key: 'changes', title: t('changesGroup'), entries: changes, staged: false, view: state.view, selection: state.selection, repo, controller, t }),
         h(StashGroup, { key: 'stashes', repo, state, controller, t }),
@@ -3011,7 +3207,23 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
             onClick: () => controller.rebaseAbort(repo),
           }, t('abortRebase'))))
 
-      return h('section', { className: 'dsc-repo', 'data-active-file': activeFile ?? undefined }, rebaseBar, head, body)
+      const mergeBar = repo.rebase?.inProgress === true || repo.merge?.inProgress !== true ? null : h('div', { key: 'merge', className: 'dsc-rebase-bar' },
+        h('span', { key: 'icon', className: 'dsc-rebase-icon' }, Icons.alert(13)),
+        h('span', { key: 'title', className: 'dsc-rebase-title' }, t('mergeTitle')),
+        h('span', { key: 'count', className: 'dsc-rebase-detail' }, t('rebaseDetail', { count: repo.merge.conflicts?.length ?? 0 })),
+        (repo.merge.conflicts ?? []).length === 0
+          ? null
+          : h('span', { key: 'files', className: 'dsc-rebase-files', title: (repo.merge.conflicts ?? []).join('\n') }, (repo.merge.conflicts ?? []).slice(0, 3).join('、')),
+        h('span', { key: 'actions', className: 'dsc-rebase-actions' },
+          h('button', {
+            key: 'abort',
+            type: 'button',
+            className: 'dsc-btn dsc-btn-danger',
+            disabled: busy('merge-abort'),
+            onClick: () => controller.mergeAbort(repo),
+          }, t('abortMerge'))))
+
+      return h('section', { className: 'dsc-repo', 'data-active-file': activeFile ?? undefined }, rebaseBar, mergeBar, head, body)
     }
 
     /**
@@ -3151,7 +3363,7 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
         key: 'discard',
         type: 'button',
         className: 'dsc-btn dsc-btn-danger',
-        onClick: () => controller.discard(repo, [diff.path]),
+        onClick: () => controller.discard(repo, [diff.path], diff.staged === true),
       }, Icons.undo(12), t('discard'))
       const title = isStash ? diff.ref : diff.path
       const subtitle = isStash && typeof diff.message === 'string' && diff.message !== '' ? ` · ${diff.message}` : ''
@@ -3211,27 +3423,72 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
      * @returns {object} 元素。
      */
     function RepoOverview({ repo, controller, t }) {
+      const stagedList = repo.staged ?? []
+      const changesList = repo.changes ?? []
+      const allEntries = [...stagedList, ...changesList]
+      const totalAdded = allEntries.reduce((sum, item) => sum + (Number(item?.additions) || 0), 0)
+      const totalRemoved = allEntries.reduce((sum, item) => sum + (Number(item?.deletions) || 0), 0)
+      const firstEntry = changesList[0] ?? stagedList[0] ?? null
+      const firstStaged = changesList.length === 0 && stagedList.length > 0
       const row = (key, label, value) => [
         h('div', { key: `${key}-k`, className: 'dsc-kv-key' }, label),
         h('div', { key: `${key}-v`, className: 'dsc-kv-value' }, value),
       ]
+      const changesValue = h(React.Fragment, null,
+        t('overviewChangesValue', {
+          staged: stagedList.length,
+          unstaged: changesList.length,
+        }),
+        totalAdded > 0 || totalRemoved > 0
+          ? h('span', { className: 'dsc-overview-stats' },
+            totalAdded > 0 ? h('span', { className: 'dsc-count-add' }, `+${totalAdded}`) : null,
+            totalRemoved > 0 ? h('span', { className: 'dsc-count-del' }, `-${totalRemoved}`) : null)
+          : null)
       return h('div', { className: 'dsc-overview' },
-        h('div', { className: 'dsc-overview-title' }, `${t('overviewTitle')} · ${repo.name}`),
-        h('div', { className: 'dsc-kv' },
-          row('path', t('scope'), repo.path),
-          row('workspace', t('scope'), repo.workspaceTitle ?? '—'),
-          row('branch', t('overviewBranch'), repo.branch),
-          row('upstream', t('overviewUpstream'), repo.upstream ?? t('noUpstream')),
-          row('ahead', t('overviewAhead'), String(repo.ahead ?? 0)),
-          row('behind', t('overviewBehind'), String(repo.behind ?? 0)),
-          row('changes', t('overviewChanges'), `${(repo.staged ?? []).length} / ${(repo.changes ?? []).length}`)),
-        h('div', { className: 'dsc-note' }, t('overviewHint')),
-        h('div', null,
-          h('button', {
-            type: 'button',
-            className: 'dsc-btn',
-            onClick: () => { void controller.refresh() },
-          }, Icons.refresh(12), t('refresh'))))
+        h('div', { className: 'dsc-overview-card' },
+          h('div', { className: 'dsc-overview-title' }, `${t('overviewTitle')} · ${repo.name}`),
+          h('div', { className: 'dsc-kv' },
+            row('path', t('overviewPath'), repo.path),
+            row('workspace', t('overviewWorkspace'), repo.workspaceTitle ?? '—'),
+            row('branch', t('overviewBranch'), repo.branch),
+            row('upstream', t('overviewUpstream'), repo.upstream ?? t('noUpstream')),
+            row('ahead', t('overviewAhead'), String(repo.ahead ?? 0)),
+            row('behind', t('overviewBehind'), String(repo.behind ?? 0)),
+            row('changes', t('overviewChanges'), changesValue)),
+          h('div', { className: 'dsc-note' }, t('overviewHint')),
+          h('div', { className: 'dsc-overview-actions' },
+            firstEntry !== null
+              ? h('button', {
+                type: 'button',
+                className: 'dsc-btn',
+                onClick: () => { void controller.openDiff(repo, firstEntry.path, firstStaged) },
+              }, Icons.chevron(12), t('openFirstFile'))
+              : null,
+            h('button', {
+              type: 'button',
+              className: 'dsc-btn',
+              onClick: () => { void controller.refresh() },
+            }, Icons.refresh(12), t('refresh')),
+            h('button', {
+              type: 'button',
+              className: 'dsc-btn',
+              onClick: () => { void controller.transport(repo.path, 'pull') },
+            }, Icons.pull(12), t('pull')),
+            h('button', {
+              type: 'button',
+              className: 'dsc-btn',
+              onClick: () => { void controller.transport(repo.path, 'sync') },
+            }, Icons.sync(12), t('sync')),
+            h('button', {
+              type: 'button',
+              className: 'dsc-btn',
+              onClick: () => { void controller.openBranches(repo) },
+            }, Icons.branch(12), t('switchBranch')),
+            h('button', {
+              type: 'button',
+              className: 'dsc-btn',
+              onClick: () => { void controller.openHistory(repo) },
+            }, Icons.history(12), t('viewHistory')))))
     }
 
     /**
@@ -3403,7 +3660,7 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
 
       return h('div', { className: 'dsc-history' },
         h('div', { key: 'head', className: 'dsc-right-head' },
-          h(IconButton, { key: 'back', title: t('back'), onClick: () => controller.closeHistory() }, Icons.chevron(13)),
+          h(IconButton, { key: 'back', title: t('back'), onClick: () => controller.closeHistory() }, Icons.arrowLeft(13)),
           h('span', { key: 'title', className: 'dsc-path', title: `${history.repoName} · ${history.branch}` }, `${history.repoName} · ${history.branch}`),
           h('span', { key: 'count', className: 'dsc-pill' }, String(history.commits.length)),
           h('input', {
@@ -3412,7 +3669,19 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
             value: search,
             placeholder: t('searchCommits'),
             spellCheck: false,
-            onChange: event => setSearch(event.target.value),
+            onChange: event => {
+              const value = event.target.value
+              setSearch(value)
+              if (value.trim() === '' && (history.query ?? '') !== '') {
+                void controller.searchHistory('')
+              }
+            },
+            onKeyDown: event => {
+              if (event.key === 'Enter') {
+                event.preventDefault()
+                void controller.searchHistory(search)
+              }
+            },
           }),
           h('button', {
             key: 'hide',
@@ -3522,11 +3791,62 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
     }
 
     /**
+     * 兜底右键菜单（官方 Menu 不可用或渲染异常时启用）：支持子菜单展开与视口防溢出。
+     * @param {{ items: object[], x: number, y: number, onSelect: Function }} props 属性。
+     * @returns {object} 元素。
+     */
+    function FallbackContextMenu({ items, x, y, onSelect }) {
+      const [expandedSub, setExpandedSub] = React.useState(null)
+      const viewportW = typeof window !== 'undefined' && Number.isFinite(window.innerWidth) ? window.innerWidth : 1280
+      const viewportH = typeof window !== 'undefined' && Number.isFinite(window.innerHeight) ? window.innerHeight : 800
+      const left = Math.max(8, Math.min(x, viewportW - 228))
+      const top = Math.max(8, Math.min(y, viewportH - 328))
+      const row = item => {
+        if (item.type === 'separator') return h('div', { key: item.id, className: 'dsc-menu-sep' })
+        if (Array.isArray(item.submenu) && item.submenu.length > 0) {
+          const isOpen = expandedSub === item.id
+          return h(React.Fragment, { key: item.id },
+            h('button', {
+              type: 'button',
+              className: 'dsc-menu-item',
+              'aria-expanded': isOpen,
+              onClick: event => {
+                event.stopPropagation()
+                setExpandedSub(isOpen ? null : item.id)
+              },
+            }, item.icon ?? null, h('span', { style: { flex: 1 } }, item.label), Icons.chevron(11, isOpen)),
+            isOpen
+              ? h('div', { className: 'dsc-menu-sub' }, item.submenu.map(sub => h('button', {
+                key: sub.id,
+                type: 'button',
+                className: 'dsc-menu-sub-item',
+                onClick: event => {
+                  event.stopPropagation()
+                  onSelect(sub.id)
+                },
+              }, sub.icon ?? null, sub.label)))
+              : null)
+        }
+        return h('button', {
+          key: item.id,
+          type: 'button',
+          className: `dsc-menu-item${item.danger === true ? ' dsc-menu-danger' : ''}`,
+          onClick: event => { event.stopPropagation(); onSelect(item.id) },
+        }, item.icon ?? null, item.label)
+      }
+      return h('div', {
+        className: 'dsc-context-menu',
+        role: 'menu',
+        style: { left: `${left}px`, top: `${top}px` },
+        onContextMenu: event => event.preventDefault(),
+      }, items.map(row))
+    }
+
+    /**
      * 文件行右键菜单。
      *
-     * 渲染直接使用 DSH 官方的 `Menu` 组件：同一个圆角卡片、柔和阴影、左侧图标列、
-     * 淡紫悬停态、细分割线与键盘导航都会跟着宿主主题走；动作本身调用官方宿主服务。
-     * 拿不到官方组件时退回等价列表，保证菜单永远可用。
+     * 渲染直接使用 DSH 官方的 `Menu` 组件（外包 `SafeBoundary` 防渲染期抛错）：
+     * 保留直达项「用外部编辑器打开」（遵循「外部工具」偏好），下方「打开方式」展示官方桌面服务的应用列表。
      * @param {{ menu: object, controller: object, t: Function }} props 属性。
      * @returns {object} 元素。
      */
@@ -3547,16 +3867,14 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
         ? t('openWithCursor')
         : (effective === 'vscode' ? t('openWithVSCode') : t('openWithSystem'))
 
-      // 打开方式：官方 desktopFiles 的应用列表（带图标）；取不到时退回按偏好的那一项。
-      const openRows = applications.length === 0
-        ? [{ id: 'open-editor', label: editorText, icon: menuIcon('open') }]
-        : applications.map(app => ({
-          id: `open-app:${app.id}`,
-          label: app.name,
-          icon: app.icon === null || app.icon === undefined
-            ? menuIcon('open')
-            : h('img', { key: 'i', src: app.icon, width: 16, height: 16, alt: '', draggable: false }),
-        }))
+      // 打开方式：官方 desktopFiles 的应用列表（带图标）。
+      const openRows = applications.map(app => ({
+        id: `open-app:${app.id}`,
+        label: app.name,
+        icon: app.icon === null || app.icon === undefined
+          ? menuIcon('open')
+          : h('img', { key: 'i', src: app.icon, width: 16, height: 16, alt: '', draggable: false }),
+      }))
 
       const items = []
       if (sessionId !== null) {
@@ -3565,7 +3883,10 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
         items.push({ type: 'separator', id: 'sep-browse' })
       }
       items.push({ id: 'reveal', label: t('revealInFolder'), icon: menuIcon('reveal') })
-      items.push({ id: 'open-with', label: t('openWith'), icon: menuIcon('open'), submenu: openRows })
+      items.push({ id: 'open-editor', label: editorText, icon: menuIcon('open') })
+      if (openRows.length > 0) {
+        items.push({ id: 'open-with', label: t('openWith'), icon: menuIcon('open'), submenu: openRows })
+      }
       items.push({ type: 'separator', id: 'sep-system' })
       items.push({ id: 'copy-relative', label: t('copyRelativePath'), icon: menuIcon('copy') })
       items.push({ id: 'copy-absolute', label: t('copyAbsolutePath'), icon: menuIcon('copy') })
@@ -3601,40 +3922,27 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
         if (id === 'copy-absolute') { void controller.copyPath(repo, menu.path, true); return }
         if (id === 'stage') { void controller.stage(repo.path, [menu.path]); return }
         if (id === 'unstage') { void controller.unstage(repo.path, [menu.path]); return }
-        if (id === 'discard') { controller.discard(repo, [menu.path]); return }
+        if (id === 'discard') { controller.discard(repo, [menu.path], menu.staged === true); return }
         if (id === 'ignore') { controller.openIgnoreDialog(repo, entry); return }
         if (id === 'add-to-chat' && sessionId !== null) controller.addToChat(sessionId, absolutePath)
       }
 
+      const fallback = h(FallbackContextMenu, { items, x: menu.x, y: menu.y, onSelect: select })
       if (PRIMITIVES !== null && typeof PRIMITIVES.Menu === 'function') {
-        return h(PRIMITIVES.Menu, {
-          open: true,
-          anchor: null,
-          items,
-          onSelect: select,
-          onClose: () => controller.closeContextMenu(),
-          portal: true,
-          contextual: true,
-          autoFocus: true,
-          anchorPoint: { x: menu.x, y: menu.y },
-        })
+        return h(SafeBoundary, { fallback },
+          h(PRIMITIVES.Menu, {
+            open: true,
+            anchor: null,
+            items,
+            onSelect: select,
+            onClose: () => controller.closeContextMenu(),
+            portal: true,
+            contextual: true,
+            autoFocus: true,
+            anchorPoint: { x: menu.x, y: menu.y },
+          }))
       }
-
-      // 兜底：官方组件不可用时的等价列表（同样只用主题令牌，不写死颜色）。
-      const row = item => (item.type === 'separator'
-        ? h('div', { key: item.id, className: 'dsc-menu-sep' })
-        : h('button', {
-          key: item.id,
-          type: 'button',
-          className: `dsc-menu-item${item.danger === true ? ' dsc-menu-danger' : ''}`,
-          onClick: event => { event.stopPropagation(); select(item.id) },
-        }, item.icon ?? null, item.label))
-      return h('div', {
-        className: 'dsc-context-menu',
-        role: 'menu',
-        style: { left: `${menu.x}px`, top: `${menu.y}px` },
-        onContextMenu: event => event.preventDefault(),
-      }, items.map(row))
+      return fallback
     }
 
     /**
@@ -3682,7 +3990,9 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
         .map(([id]) => (id === 'cursor' ? 'Cursor' : 'VS Code'))
       return h('div', { className: 'dsc-mask', onClick: () => controller.closeSettings() },
         h('div', { className: 'dsc-modal', role: 'dialog', 'aria-modal': true, onClick: event => event.stopPropagation() },
-          h('div', { className: 'dsc-modal-title' }, t('externalTools')),
+          h('div', { className: 'dsc-modal-head' },
+            h('div', { className: 'dsc-modal-title' }, t('externalTools')),
+            h(IconButton, { title: t('close'), onClick: () => controller.closeSettings() }, Icons.close(13))),
           h('div', { className: 'dsc-modal-text' }, t('editorPreference')),
           h('div', { className: 'dsc-list' }, options.map(([value, label]) => h('button', {
             key: value,
@@ -3718,14 +4028,15 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
       React.useEffect(() => {
         if (state.menu === null) return undefined
         const close = () => controller.closeMenu()
+        const onKey = event => { if (event.key === 'Escape') controller.closeMenu() }
         const timer = window.setTimeout(() => {
           window.addEventListener('click', close)
-          window.addEventListener('keydown', close)
+          window.addEventListener('keydown', onKey)
         }, 0)
         return () => {
           window.clearTimeout(timer)
           window.removeEventListener('click', close)
-          window.removeEventListener('keydown', close)
+          window.removeEventListener('keydown', onKey)
         }
       }, [state.menu, controller])
       React.useEffect(() => {
@@ -3733,16 +4044,18 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
           if (event.key !== 'Escape') return
           if (state.confirm !== null) controller.closeConfirm()
           else if (state.contextMenu !== null) controller.closeContextMenu()
+          else if (state.stashDialog !== null) controller.closeStashDialog()
           else if (state.ignoreDialog !== null) controller.closeIgnoreDialog()
           else if (state.settingsDialog === true) controller.closeSettings()
           else if (state.branches !== null) controller.closeBranches()
           else if (state.directoryDialog === true) controller.closeDirectoryDialog()
+          else if (state.menu !== null) controller.closeMenu()
           else if (state.diffSelection !== null) controller.clearLineSelection()
           else if (state.selection !== null) controller.clearSelection()
         }
         window.addEventListener('keydown', onKey)
         return () => window.removeEventListener('keydown', onKey)
-      }, [state.confirm, state.contextMenu, state.ignoreDialog, state.settingsDialog, state.branches, state.directoryDialog, state.diffSelection, state.selection, controller])
+      }, [state.confirm, state.contextMenu, state.stashDialog, state.ignoreDialog, state.settingsDialog, state.branches, state.directoryDialog, state.menu, state.diffSelection, state.selection, controller])
 
       /**
        * 拖动分隔条调整左栏宽度。
@@ -3771,7 +4084,7 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
 
       const toolbar = h('div', { key: 'toolbar', className: 'dsc-topbar' },
         h('span', { key: 'title', className: 'dsc-title' }, t('panel')),
-        h('span', { key: 'total', className: 'dsc-total', title: t('overviewChanges') }, String(state.total)),
+        h('span', { key: 'total', className: `dsc-total${state.total === 0 ? ' dsc-total-zero' : ''}`, title: t('overviewChanges') }, String(state.total)),
         h('select', {
           key: 'scope',
           className: 'dsc-select',
@@ -3816,19 +4129,14 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
           h('span', { className: 'dsc-switch', 'data-on': state.onlyChanged === true ? 'true' : 'false' }),
           t('onlyChanged')),
         h('span', { key: 'spacer', className: 'dsc-spacer' }),
-        h(IconButton, { key: 'external', title: t('externalTools'), onClick: () => controller.openSettings() }, Icons.settings(14)),
-        h(IconButton, { key: 'refresh', title: t('refresh'), onClick: () => { void controller.refresh() } }, Icons.refresh(14)),
-        h(IconButton, { key: 'expand', title: t('expandAll'), onClick: () => controller.setAllExpanded(true) }, Icons.expand(14)),
-        h(IconButton, { key: 'collapse', title: t('collapseAll'), onClick: () => controller.setAllExpanded(false) }, Icons.collapse(14)),
-        h(IconButton, { key: 'tree', title: t('viewTree'), active: state.view === 'tree', onClick: () => controller.setView('tree') }, Icons.tree(14)),
-        h(IconButton, { key: 'list', title: t('viewList'), active: state.view === 'list', onClick: () => controller.setView('list') }, Icons.list(14)))
+        h(IconButton, { key: 'external', title: t('externalTools'), onClick: () => controller.openSettings() }, Icons.settings(14)))
 
       const summaryParts = [
         t('scanned', { count: state.scanned.length }),
         t('found', { count: repos.length }),
       ]
       if (state.missing.length > 0) summaryParts.push(t('missing', { count: state.missing.length }))
-      const summary = h('div', { key: 'summary', className: 'dsc-summary' },
+      const summary = h('div', { key: 'summary', className: 'dsc-left-foot' },
         summaryParts.map((part, index) => [
           index === 0 ? null : h('span', { key: `dot-${index}`, className: 'dsc-dot' }),
           h('span', { key: `part-${index}` }, part),
@@ -3845,16 +4153,23 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
       const left = h('aside', { key: 'left', className: 'dsc-left', style: { width: `${state.leftWidth}px` } },
         h('div', { className: 'dsc-left-scroll' },
           h('div', { className: 'dsc-left-head' },
-            h('span', null, t('panel')),
+            h('span', null, t('repositoriesHeading')),
             state.onlyChanged
               ? h('span', { className: 'dsc-tag', title: t('onlyChangedTip') }, t('onlyChanged'))
               : null,
-            h('span', { className: 'dsc-count', style: { marginLeft: 'auto' } }, `${visibleRepos.length}/${repos.length}`)),
+            h('span', { className: 'dsc-count' }, `${visibleRepos.length}/${repos.length}`),
+            h('span', { className: 'dsc-left-actions' },
+              h(IconButton, { key: 'refresh', title: t('refresh'), onClick: () => { void controller.refresh() } }, Icons.refresh(13)),
+              h(IconButton, { key: 'expand', title: t('expandAll'), onClick: () => controller.setAllExpanded(true) }, Icons.expand(13)),
+              h(IconButton, { key: 'collapse', title: t('collapseAll'), onClick: () => controller.setAllExpanded(false) }, Icons.collapse(13)),
+              h(IconButton, { key: 'tree', title: t('viewTree'), active: state.view === 'tree', onClick: () => controller.setView('tree') }, Icons.tree(13)),
+              h(IconButton, { key: 'list', title: t('viewList'), active: state.view === 'list', onClick: () => controller.setView('list') }, Icons.list(13)))),
           visibleRepos.length === 0 && !state.loading
             ? h('div', { className: 'dsc-empty', style: { height: 'auto', paddingTop: '28px' } },
               h('div', { className: 'dsc-empty-title' }, repos.length === 0 ? t('emptyTitle') : t('noChangedRepos')),
               h('div', null, repos.length === 0 ? t('emptyHint') : t('onlyChangedTip')))
-            : visibleRepos.map(repo => h(RepositoryCard, { key: repo.path, repo, state, controller, t }))))
+            : visibleRepos.map(repo => h(RepositoryCard, { key: repo.path, repo, state, controller, t }))),
+        summary)
 
       const rightContent = state.history !== null
         ? h(HistoryPanel, { key: 'history', history: state.history, hideMerges: state.historyHideMerges, controller, t })
@@ -3881,7 +4196,6 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
       return h('div', { className: 'dsc-root' },
         h('style', { key: 'style' }, STYLES),
         toolbar,
-        summary,
         body,
         state.directoryDialog ? h(DirectoryDialog, { key: 'dirs', state, controller, t }) : null,
         state.stashDialog !== null && stashRepo !== undefined
@@ -3928,7 +4242,7 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
           padding: '0 3px',
           borderRadius: '8px',
           background: 'var(--dsw-alias-brand-primary, #3b82f6)',
-          color: 'var(--dsw-alias-label-on-color, #fff)',
+          color: 'var(--dsw-alias-label-primary-foreground, var(--dsw-alias-brand-primary-invert, var(--dsw-alias-label-primary-inverted, #fff)))',
           fontSize: '9.5px',
           fontWeight: 700,
           lineHeight: '15px',

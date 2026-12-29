@@ -19,7 +19,7 @@ import { assertBranchName, readBranches, readCommitFileDiff, readCommitFiles, re
 import { annotateUntracked, readNumstat } from './numstat.js'
 import { applyPatch as runApplyPatch, buildHunkPatch, buildLinesPatch, splitDiff } from './patch.js'
 import { EDITOR_PREFERENCES } from './preferences.js'
-import { discoverRepositories, readRebaseState, readRepositoryStatus } from './repos.js'
+import { discoverRepositories, readMergeState, readRebaseState, readRepositoryStatus } from './repos.js'
 import { ScopeError } from './scope.js'
 import { readStashDiff, readStashList } from './stash.js'
 
@@ -34,6 +34,88 @@ const MODEL_DIFF_LIMIT = 40_000
 export function createOperations({ ctx, git, scope, directories, preferences, generator, config }) {
   // 桌面打开/定位优先走 DSH 自带的 desktopFiles 服务（与官方菜单同一实现）。
   const desktop = createDesktopBridge(ctx)
+
+  /** 按仓库路径串行化写操作，防止并发触发 `.git/index.lock` 冲突。 */
+  const repoLocks = new Map()
+
+  /**
+   * 在仓库写锁内执行操作。
+   * @template T
+   * @param {string} repository 仓库真实路径。
+   * @param {() => Promise<T>} fn 实际操作。
+   * @returns {Promise<T>} 返回值。
+   */
+  async function withRepoLock(repository, fn) {
+    const key = pathKey(repository)
+    const previous = repoLocks.get(key) ?? Promise.resolve()
+    const run = previous.catch(() => {}).then(fn)
+    const tail = run.catch(() => {})
+    repoLocks.set(key, tail)
+    try {
+      return await run
+    } finally {
+      if (repoLocks.get(key) === tail) repoLocks.delete(key)
+    }
+  }
+
+  /**
+   * 判断仓库是否已有至少一次提交（HEAD 是否有效）。
+   * @param {string} repository 仓库真实路径。
+   * @returns {Promise<boolean>} 是否存在 HEAD。
+   */
+  async function hasHead(repository) {
+    return (await git.safe(repository, ['rev-parse', '--verify', 'HEAD'])).ok
+  }
+
+  /**
+   * 取消暂存指定路径（兼容无初始提交的 unborn HEAD 仓库）。
+   * @param {string} repository 仓库真实路径。
+   * @param {string[]} paths 相对路径列表。
+   */
+  async function unstagePaths(repository, paths) {
+    const restored = await git.safe(repository, ['restore', '--staged', '--', ...paths])
+    if (restored.ok) return
+    if (await hasHead(repository)) {
+      await git.run(repository, ['reset', 'HEAD', '--', ...paths], { fallbackMessage: '取消暂存失败' })
+      return
+    }
+    await git.run(repository, ['rm', '--cached', '-r', '-f', '--', ...paths], { fallbackMessage: '取消暂存失败' })
+  }
+
+  /**
+   * 恢复指定文件的工作区到索引态。
+   * @param {string} repository 仓库真实路径。
+   * @param {string} relativePath 相对路径。
+   */
+  async function restoreWorktree(repository, relativePath) {
+    const restored = await git.safe(repository, ['restore', '--worktree', '--', relativePath])
+    if (restored.ok) return
+    await git.run(repository, ['checkout', '--', relativePath], { fallbackMessage: '丢弃更改失败' })
+  }
+
+  /**
+   * 推送到远端（无上游时自动建立跟踪），统一 300s 超时与准确错误摘要。
+   * @param {string} repository 仓库真实路径。
+   * @returns {Promise<string>} 推送输出。
+   */
+  async function pushOnce(repository) {
+    const direct = await git.safe(repository, ['push'], { timeoutMs: 300_000 })
+    if (direct.ok) return direct.stdout.trim()
+    const status = await statusOf(repository)
+    const remotes = await git.safe(repository, ['remote'])
+    const names = remotes.ok ? remotes.stdout.split(/\r?\n/).map(line => line.trim()).filter(Boolean) : []
+    const remote = names.includes('origin') ? 'origin' : names[0]
+    const branch = status.branch
+    if (remote === undefined || branch === '—' || branch === 'HEAD') {
+      throw new GitError(direct.summary === '' ? '推送失败' : `推送失败：${direct.summary}`, { code: 'push-failed', summary: direct.summary })
+    }
+    const retry = await git.safe(repository, ['push', '--set-upstream', remote, branch], { timeoutMs: 300_000 })
+    if (!retry.ok) {
+      const summary = retry.summary || direct.summary
+      throw new GitError(summary === '' ? '推送失败' : `推送失败：${summary}`, { code: 'push-failed', summary })
+    }
+    return retry.stdout.trim()
+  }
 
   /**
    * 解析并校验仓库路径。
@@ -111,6 +193,17 @@ export function createOperations({ ctx, git, scope, directories, preferences, ge
       const error = new GitError(
         `拉取时变基冲突，已停止（不会推送）。冲突文件：${shown === '' ? '（详见仓库状态）' : shown}。解决并暂存后点「继续变基」，或点「中止变基」回到拉取前状态。`,
         { code: 'rebase-conflict', summary: result.summary },
+      )
+      error.conflicts = conflicts
+      throw error
+    }
+    const merge = await readMergeState(repository)
+    if (merge.inProgress) {
+      const conflicts = await conflictPaths(repository)
+      const shown = conflicts.slice(0, 8).join('、')
+      const error = new GitError(
+        `拉取时合并冲突，已停止（不会推送）。冲突文件：${shown === '' ? '（详见仓库状态）' : shown}。解决冲突后提交，或点「中止合并」回到拉取前状态。`,
+        { code: 'merge-conflict', summary: result.summary },
       )
       error.conflicts = conflicts
       throw error
@@ -231,9 +324,10 @@ export function createOperations({ ctx, git, scope, directories, preferences, ge
 
       const statuses = await mapLimit(repositories, limit, async repository => {
         try {
-          const [status, rebase, stashes, numstat] = await Promise.all([
+          const [status, rebase, merge, stashes, numstat] = await Promise.all([
             readRepositoryStatus(git, repository),
             readRebaseState(repository.path),
+            readMergeState(repository.path),
             readStashList(git, repository.path),
             readNumstat(git, repository.path),
           ])
@@ -247,12 +341,14 @@ export function createOperations({ ctx, git, scope, directories, preferences, ge
             if (counted !== undefined) Object.assign(entry, counted)
           }
           await annotateUntracked(status.changes, repository.path)
+          const conflicts = status.changes.filter(entry => entry.status === 'C').map(entry => entry.path)
           return {
             ...status,
             workspacePath: repository.workspacePath,
             workspaceTitle: repository.workspaceTitle,
             workspaceKind: repository.workspaceKind,
-            rebase: { inProgress: rebase.inProgress, conflicts: status.changes.filter(entry => entry.status === 'C').map(entry => entry.path) },
+            rebase: { inProgress: rebase.inProgress, conflicts },
+            merge: { inProgress: merge.inProgress, conflicts },
             stashes,
           }
         } catch (error) {
@@ -272,6 +368,7 @@ export function createOperations({ ctx, git, scope, directories, preferences, ge
             changes: [],
             total: 0,
             rebase: { inProgress: false, conflicts: [] },
+            merge: { inProgress: false, conflicts: [] },
             stashes: [],
             error: error instanceof Error ? error.message : String(error),
           }
@@ -332,37 +429,39 @@ export function createOperations({ ctx, git, scope, directories, preferences, ge
      */
     async applyPatch(input) {
       const repository = await locate(input)
-      const file = await scope.resolveRepositoryPath(repository, input.path)
-      const action = input.action === 'unstage' ? 'unstage' : (input.action === 'discard' ? 'discard' : 'stage')
-      const reverseView = action === 'unstage'
-      const diff = await git.safe(repository, [
-        'diff',
-        ...(reverseView ? ['--cached'] : []),
-        '--no-color',
-        '--no-ext-diff',
-        '--',
-        file.relative,
-      ])
-      if (!diff.ok) throw new GitError(diff.summary === '' ? '读取差异失败' : `读取差异失败：${diff.summary}`, { code: 'diff-failed' })
-      const parsed = splitDiff(diff.stdout)
-      if (parsed.hunks.length === 0) {
-        throw new ScopeError('该文件没有可操作的文本差异（可能是未跟踪或二进制文件）', 'patch-unavailable')
-      }
-      const hunkIndex = Number(input.hunkIndex)
-      if (!Number.isInteger(hunkIndex) || hunkIndex < 0) throw new ScopeError('代码块序号非法', 'patch-invalid')
-      const expected = typeof input.hunkHeader === 'string' ? input.hunkHeader.trim() : ''
-      const target = parsed.hunks[hunkIndex]
-      if (target === undefined || (expected !== '' && target.header.trim() !== expected)) {
-        throw new GitError('Diff 已发生变化，请刷新后重试', { code: 'patch-stale' })
-      }
-      const selected = Array.isArray(input.lines)
-        ? [...new Set(input.lines.map(Number).filter(value => Number.isInteger(value) && value >= 0))]
-        : []
-      const patch = selected.length > 0
-        ? buildLinesPatch(parsed, hunkIndex, selected, { reverse: reverseView })
-        : buildHunkPatch(parsed, hunkIndex)
-      const result = await runApplyPatch(git, repository, patch.text, { action, lines: selected.length > 0 })
-      return { ...result, action, path: file.relative, hunkIndex, lines: selected }
+      return withRepoLock(repository, async () => {
+        const file = await scope.resolveRepositoryPath(repository, input.path)
+        const action = input.action === 'unstage' ? 'unstage' : (input.action === 'discard' ? 'discard' : 'stage')
+        const reverseView = action === 'unstage'
+        const diff = await git.safe(repository, [
+          'diff',
+          ...(reverseView ? ['--cached'] : []),
+          '--no-color',
+          '--no-ext-diff',
+          '--',
+          file.relative,
+        ])
+        if (!diff.ok) throw new GitError(diff.summary === '' ? '读取差异失败' : `读取差异失败：${diff.summary}`, { code: 'diff-failed' })
+        const parsed = splitDiff(diff.stdout)
+        if (parsed.hunks.length === 0) {
+          throw new ScopeError('该文件没有可操作的文本差异（可能是未跟踪或二进制文件）', 'patch-unavailable')
+        }
+        const hunkIndex = Number(input.hunkIndex)
+        if (!Number.isInteger(hunkIndex) || hunkIndex < 0) throw new ScopeError('代码块序号非法', 'patch-invalid')
+        const expected = typeof input.hunkHeader === 'string' ? input.hunkHeader.trim() : ''
+        const target = parsed.hunks[hunkIndex]
+        if (target === undefined || (expected !== '' && target.header.trim() !== expected)) {
+          throw new GitError('Diff 已发生变化，请刷新后重试', { code: 'patch-stale' })
+        }
+        const selected = Array.isArray(input.lines)
+          ? [...new Set(input.lines.map(Number).filter(value => Number.isInteger(value) && value >= 0))]
+          : []
+        const patch = selected.length > 0
+          ? buildLinesPatch(parsed, hunkIndex, selected, { reverse: reverseView })
+          : buildHunkPatch(parsed, hunkIndex)
+        const result = await runApplyPatch(git, repository, patch.text, { action, lines: selected.length > 0 })
+        return { ...result, action, path: file.relative, hunkIndex, lines: selected }
+      })
     },
 
     /**
@@ -414,14 +513,14 @@ export function createOperations({ ctx, git, scope, directories, preferences, ge
       // 前端每次调用都显式带上当前偏好；缺省时才回落到持久化值，避免用旧缓存。
       const stored = await preferences.getEditor()
       const application = typeof input.application === 'string' && input.application !== '' ? input.application : null
-      if (application !== null) {
-        const result = await desktop.open(file.absolute, application)
-        return { ...result, preference: 'system', application, path: file.relative, absolutePath: file.absolute }
-      }
-      const requested = typeof input.editor === 'string' && EDITOR_PREFERENCES.includes(input.editor)
-        ? input.editor
-        : stored
       try {
+        if (application !== null) {
+          const result = await desktop.open(file.absolute, application)
+          return { ...result, preference: 'system', application, path: file.relative, absolutePath: file.absolute }
+        }
+        const requested = typeof input.editor === 'string' && EDITOR_PREFERENCES.includes(input.editor)
+          ? input.editor
+          : stored
         // `system` 交给 DSH 官方实现，行为与「用系统默认程序打开」一致。
         if (requested === 'system' && desktop.available()) {
           const result = await desktop.open(file.absolute)
@@ -445,13 +544,15 @@ export function createOperations({ ctx, git, scope, directories, preferences, ge
      */
     async addToGitignore(input) {
       const repository = await locate(input)
-      const file = await scope.resolveRepositoryPath(repository, input.path)
-      const mode = input.mode === 'extension' ? 'extension' : 'file'
-      const result = await addIgnoreRule(repository, file.relative, mode)
-      // .gitignore 只对未跟踪文件生效：用 ls-files 判断该路径是否已在版本控制里。
-      const trackedResult = await git.safe(repository, ['ls-files', '--error-unmatch', '--', file.relative])
-      const tracked = trackedResult.ok
-      return { ...result, mode, path: file.relative, tracked }
+      return withRepoLock(repository, async () => {
+        const file = await scope.resolveRepositoryPath(repository, input.path)
+        const mode = input.mode === 'extension' ? 'extension' : 'file'
+        const result = await addIgnoreRule(repository, file.relative, mode)
+        // .gitignore 只对未跟踪文件生效：用 ls-files 判断该路径是否已在版本控制里。
+        const trackedResult = await git.safe(repository, ['ls-files', '--error-unmatch', '--', file.relative])
+        const tracked = trackedResult.ok
+        return { ...result, mode, path: file.relative, tracked }
+      })
     },
 
     /**
@@ -471,9 +572,11 @@ export function createOperations({ ctx, git, scope, directories, preferences, ge
      */
     async stage(input) {
       const repository = await locate(input)
-      const files = await scope.resolveRepositoryPaths(repository, input.paths)
-      await git.run(repository, ['add', '-A', '--', ...files.map(file => file.relative)], { fallbackMessage: '暂存失败' })
-      return { staged: files.map(file => file.relative) }
+      return withRepoLock(repository, async () => {
+        const files = await scope.resolveRepositoryPaths(repository, input.paths)
+        await git.run(repository, ['add', '-A', '--', ...files.map(file => file.relative)], { fallbackMessage: '暂存失败' })
+        return { staged: files.map(file => file.relative) }
+      })
     },
 
     /**
@@ -483,8 +586,10 @@ export function createOperations({ ctx, git, scope, directories, preferences, ge
      */
     async stageAll(input) {
       const repository = await locate(input)
-      await git.run(repository, ['add', '-A'], { fallbackMessage: '暂存全部失败' })
-      return { ok: true }
+      return withRepoLock(repository, async () => {
+        await git.run(repository, ['add', '-A'], { fallbackMessage: '暂存全部失败' })
+        return { ok: true }
+      })
     },
 
     /**
@@ -494,11 +599,12 @@ export function createOperations({ ctx, git, scope, directories, preferences, ge
      */
     async unstage(input) {
       const repository = await locate(input)
-      const files = await scope.resolveRepositoryPaths(repository, input.paths)
-      const paths = files.map(file => file.relative)
-      const result = await git.safe(repository, ['restore', '--staged', '--', ...paths])
-      if (!result.ok) await git.run(repository, ['reset', 'HEAD', '--', ...paths], { fallbackMessage: '取消暂存失败' })
-      return { unstaged: paths }
+      return withRepoLock(repository, async () => {
+        const files = await scope.resolveRepositoryPaths(repository, input.paths)
+        const paths = files.map(file => file.relative)
+        await unstagePaths(repository, paths)
+        return { unstaged: paths }
+      })
     },
 
     /**
@@ -508,39 +614,83 @@ export function createOperations({ ctx, git, scope, directories, preferences, ge
      */
     async unstageAll(input) {
       const repository = await locate(input)
-      const result = await git.safe(repository, ['restore', '--staged', '--', '.'])
-      if (result.ok) return { ok: true }
-      const reset = await git.safe(repository, ['reset', 'HEAD', '--', '.'])
-      if (reset.ok) return { ok: true }
-      await git.run(repository, ['reset', 'HEAD'], { fallbackMessage: '取消暂存失败' })
-      return { ok: true }
+      return withRepoLock(repository, async () => {
+        const result = await git.safe(repository, ['restore', '--staged', '--', '.'])
+        if (result.ok) return { ok: true }
+        if (await hasHead(repository)) {
+          const reset = await git.safe(repository, ['reset', 'HEAD', '--', '.'])
+          if (reset.ok) return { ok: true }
+          await git.run(repository, ['reset', 'HEAD'], { fallbackMessage: '取消暂存失败' })
+          return { ok: true }
+        }
+        await git.run(repository, ['rm', '--cached', '-r', '-f', '--', '.'], { fallbackMessage: '取消暂存失败' })
+        return { ok: true }
+      })
     },
 
     /**
      * 丢弃指定文件的改动（不可逆，调用前必须由前端二次确认）。
-     * @param {{ repo?: unknown, paths?: unknown }} input 请求参数。
+     * - `staged: false`（默认）：仅丢弃工作区修改，绝不清空 MM 文件的暂存区改动；
+     * - `staged: true`（或文件仅存在于暂存区）：正确处理已暂存新建（A）与重命名（R）文件。
+     * @param {{ repo?: unknown, paths?: unknown, staged?: unknown }} input 请求参数。
      * @returns {Promise<object>} 执行结果。
      */
     async discard(input) {
       const repository = await locate(input)
-      const status = await statusOf(repository)
-      const files = await scope.resolveRepositoryPaths(repository, input.paths)
-      const stagedPaths = new Set(status.staged.map(entry => entry.path))
-      const untrackedPaths = new Set(status.changes.filter(entry => entry.status === 'U').map(entry => entry.path))
-      const discarded = []
-      for (const file of files) {
-        if (stagedPaths.has(file.relative)) {
-          const unstaged = await git.safe(repository, ['restore', '--staged', '--', file.relative])
-          if (!unstaged.ok) await git.run(repository, ['reset', 'HEAD', '--', file.relative], { fallbackMessage: '取消暂存失败' })
+      return withRepoLock(repository, async () => {
+        const status = await statusOf(repository)
+        const files = await scope.resolveRepositoryPaths(repository, input.paths)
+        const stagedByPath = new Map(status.staged.map(entry => [entry.path, entry]))
+        const changesByPath = new Map(status.changes.map(entry => [entry.path, entry]))
+        const repoHasHead = await hasHead(repository)
+        const discardStagedRequested = input.staged === true
+        const discarded = []
+
+        for (const file of files) {
+          const stagedEntry = stagedByPath.get(file.relative)
+          const changesEntry = changesByPath.get(file.relative)
+
+          if (!discardStagedRequested && changesEntry !== undefined) {
+            // 仅丢弃工作区更改：不动暂存区（保护 MM 文件的暂存内容）。
+            if (changesEntry.status === 'U') {
+              await git.run(repository, ['clean', '-fd', '--', file.relative], { fallbackMessage: '清理未跟踪文件失败' })
+            } else {
+              await restoreWorktree(repository, file.relative)
+            }
+            discarded.push(file.relative)
+            continue
+          }
+
+          // 丢弃暂存区更改，或该文件仅存在于暂存区。
+          if (stagedEntry?.status === 'A') {
+            await git.run(repository, ['rm', '-f', '--cached', '--', file.relative], { fallbackMessage: '取消暂存失败' })
+            const cleaned = await git.safe(repository, ['clean', '-fd', '--', file.relative])
+            if (!cleaned.ok) await fs.rm(file.absolute, { recursive: true, force: true }).catch(() => {})
+            discarded.push(file.relative)
+            continue
+          }
+
+          if (stagedEntry?.status === 'R' && typeof stagedEntry.origPath === 'string' && stagedEntry.origPath !== '') {
+            await unstagePaths(repository, [file.relative, stagedEntry.origPath])
+            if (repoHasHead) await restoreWorktree(repository, stagedEntry.origPath)
+            const cleaned = await git.safe(repository, ['clean', '-fd', '--', file.relative])
+            if (!cleaned.ok) await fs.rm(file.absolute, { recursive: true, force: true }).catch(() => {})
+            discarded.push(file.relative)
+            continue
+          }
+
+          if (stagedEntry !== undefined) {
+            await unstagePaths(repository, [file.relative])
+          }
+          if (changesEntry?.status === 'U' || !repoHasHead) {
+            await git.run(repository, ['clean', '-fd', '--', file.relative], { fallbackMessage: '清理未跟踪文件失败' })
+          } else {
+            await restoreWorktree(repository, file.relative)
+          }
+          discarded.push(file.relative)
         }
-        if (untrackedPaths.has(file.relative)) {
-          await git.run(repository, ['clean', '-fd', '--', file.relative], { fallbackMessage: '清理未跟踪文件失败' })
-        } else {
-          await git.run(repository, ['restore', '--worktree', '--', file.relative], { fallbackMessage: '丢弃更改失败' })
-        }
-        discarded.push(file.relative)
-      }
-      return { discarded }
+        return { discarded }
+      })
     },
 
     /**
@@ -550,12 +700,14 @@ export function createOperations({ ctx, git, scope, directories, preferences, ge
      */
     async commit(input) {
       const repository = await locate(input)
-      const message = typeof input.message === 'string' ? input.message.trim() : ''
-      if (message === '') throw new ScopeError('提交信息不能为空', 'message-required')
-      if (input.stageAll === true) await git.run(repository, ['add', '-A'], { fallbackMessage: '暂存全部失败' })
-      const args = input.amend === true ? ['commit', '--amend', '-m', message] : ['commit', '-m', message]
-      const output = await git.run(repository, args, { timeoutMs: 180_000, fallbackMessage: '提交失败' })
-      return { output: output.trim() }
+      return withRepoLock(repository, async () => {
+        const message = typeof input.message === 'string' ? input.message.trim() : ''
+        if (message === '') throw new ScopeError('提交信息不能为空', 'message-required')
+        if (input.stageAll === true) await git.run(repository, ['add', '-A'], { fallbackMessage: '暂存全部失败' })
+        const args = input.amend === true ? ['commit', '--amend', '-m', message] : ['commit', '-m', message]
+        const output = await git.run(repository, args, { timeoutMs: 180_000, fallbackMessage: '提交失败' })
+        return { output: output.trim() }
+      })
     },
 
     /**
@@ -565,8 +717,10 @@ export function createOperations({ ctx, git, scope, directories, preferences, ge
      */
     async pull(input) {
       const repository = await locate(input)
-      const { strategy, output } = await pullOnce(repository)
-      return { strategy, output }
+      return withRepoLock(repository, async () => {
+        const { strategy, output } = await pullOnce(repository)
+        return { strategy, output }
+      })
     },
 
     /**
@@ -576,8 +730,10 @@ export function createOperations({ ctx, git, scope, directories, preferences, ge
      */
     async fetch(input) {
       const repository = await locate(input)
-      const output = await git.run(repository, ['fetch', '--all', '--prune'], { timeoutMs: 300_000, fallbackMessage: 'Fetch 失败' })
-      return { output: output.trim() }
+      return withRepoLock(repository, async () => {
+        const output = await git.run(repository, ['fetch', '--all', '--prune'], { timeoutMs: 300_000, fallbackMessage: 'Fetch 失败' })
+        return { output: output.trim() }
+      })
     },
 
     /**
@@ -587,19 +743,7 @@ export function createOperations({ ctx, git, scope, directories, preferences, ge
      */
     async push(input) {
       const repository = await locate(input)
-      const direct = await git.safe(repository, ['push'])
-      if (direct.ok) return { output: direct.stdout.trim() }
-      const status = await statusOf(repository)
-      const remotes = await git.safe(repository, ['remote'])
-      const names = remotes.ok ? remotes.stdout.split(/\r?\n/).map(line => line.trim()).filter(Boolean) : []
-      const remote = names.includes('origin') ? 'origin' : names[0]
-      const branch = status.branch
-      if (remote === undefined || branch === '—' || branch === 'HEAD') {
-        throw new GitError(direct.summary === '' ? '推送失败' : `推送失败：${direct.summary}`, { code: 'push-failed' })
-      }
-      const retry = await git.safe(repository, ['push', '--set-upstream', remote, branch])
-      if (!retry.ok) throw new GitError(retry.summary === '' ? '推送失败' : `推送失败：${retry.summary}`, { code: 'push-failed' })
-      return { output: retry.stdout.trim() }
+      return withRepoLock(repository, async () => ({ output: await pushOnce(repository) }))
     },
 
     /**
@@ -609,18 +753,11 @@ export function createOperations({ ctx, git, scope, directories, preferences, ge
      */
     async sync(input) {
       const repository = await locate(input)
-      const pulled = await pullOnce(repository)
-      const pushed = await git.safe(repository, ['push'], { timeoutMs: 300_000 })
-      if (pushed.ok) return { strategy: pulled.strategy, output: `${pulled.output}\n${pushed.stdout}`.trim() }
-      const status = await statusOf(repository)
-      const remotes = await git.safe(repository, ['remote'])
-      const names = remotes.ok ? remotes.stdout.split(/\r?\n/).map(line => line.trim()).filter(Boolean) : []
-      const remote = names.includes('origin') ? 'origin' : names[0]
-      if (remote !== undefined && status.branch !== '—' && status.branch !== 'HEAD') {
-        const retry = await git.safe(repository, ['push', '--set-upstream', remote, status.branch], { timeoutMs: 300_000 })
-        if (retry.ok) return { strategy: pulled.strategy, output: `${pulled.output}\n${retry.stdout}`.trim() }
-      }
-      throw new GitError(`推送失败：${pushed.summary}`, { code: 'push-failed' })
+      return withRepoLock(repository, async () => {
+        const pulled = await pullOnce(repository)
+        const pushOutput = await pushOnce(repository)
+        return { strategy: pulled.strategy, output: `${pulled.output}\n${pushOutput}`.trim() }
+      })
     },
 
     /**
@@ -630,25 +767,27 @@ export function createOperations({ ctx, git, scope, directories, preferences, ge
      */
     async rebaseContinue(input) {
       const repository = await locate(input)
-      const state = await readRebaseState(repository)
-      if (!state.inProgress) throw new ScopeError('当前仓库没有进行中的变基', 'no-rebase-in-progress')
-      // GIT_EDITOR/GIT_SEQUENCE_EDITOR 置 true：不打开编辑器、不等待交互输入。
-      const result = await git.safe(repository, ['rebase', '--continue'], {
-        timeoutMs: 180_000,
-        env: { GIT_EDITOR: 'true', GIT_SEQUENCE_EDITOR: 'true' },
+      return withRepoLock(repository, async () => {
+        const state = await readRebaseState(repository)
+        if (!state.inProgress) throw new ScopeError('当前仓库没有进行中的变基', 'no-rebase-in-progress')
+        // GIT_EDITOR/GIT_SEQUENCE_EDITOR 置 true：不打开编辑器、不等待交互输入。
+        const result = await git.safe(repository, ['rebase', '--continue'], {
+          timeoutMs: 180_000,
+          env: { GIT_EDITOR: 'true', GIT_SEQUENCE_EDITOR: 'true' },
+        })
+        if (result.ok) return { output: result.stdout.trim() }
+        const after = await readRebaseState(repository)
+        const conflicts = await conflictPaths(repository)
+        if (after.inProgress && conflicts.length > 0) {
+          const error = new GitError(
+            `仍有未解决的冲突：${conflicts.slice(0, 8).join('、')}。解决并暂存后再点「继续变基」。`,
+            { code: 'rebase-conflict', summary: result.summary },
+          )
+          error.conflicts = conflicts
+          throw error
+        }
+        throw new GitError(result.summary === '' ? '继续变基失败' : `继续变基失败：${result.summary}`, { code: 'rebase-failed' })
       })
-      if (result.ok) return { output: result.stdout.trim() }
-      const after = await readRebaseState(repository)
-      const conflicts = await conflictPaths(repository)
-      if (after.inProgress && conflicts.length > 0) {
-        const error = new GitError(
-          `仍有未解决的冲突：${conflicts.slice(0, 8).join('、')}。解决并暂存后再点「继续变基」。`,
-          { code: 'rebase-conflict', summary: result.summary },
-        )
-        error.conflicts = conflicts
-        throw error
-      }
-      throw new GitError(result.summary === '' ? '继续变基失败' : `继续变基失败：${result.summary}`, { code: 'rebase-failed' })
     },
 
     /**
@@ -658,10 +797,27 @@ export function createOperations({ ctx, git, scope, directories, preferences, ge
      */
     async rebaseAbort(input) {
       const repository = await locate(input)
-      const state = await readRebaseState(repository)
-      if (!state.inProgress) return { aborted: false }
-      await git.run(repository, ['rebase', '--abort'], { timeoutMs: 120_000, fallbackMessage: '中止变基失败' })
-      return { aborted: true }
+      return withRepoLock(repository, async () => {
+        const state = await readRebaseState(repository)
+        if (!state.inProgress) return { aborted: false }
+        await git.run(repository, ['rebase', '--abort'], { timeoutMs: 120_000, fallbackMessage: '中止变基失败' })
+        return { aborted: true }
+      })
+    },
+
+    /**
+     * 中止合并：由前端二次确认后调用 `git merge --abort`，回到拉取前状态。
+     * @param {{ repo?: unknown }} input 请求参数。
+     * @returns {Promise<object>} 执行结果。
+     */
+    async mergeAbort(input) {
+      const repository = await locate(input)
+      return withRepoLock(repository, async () => {
+        const state = await readMergeState(repository)
+        if (!state.inProgress) return { aborted: false }
+        await git.run(repository, ['merge', '--abort'], { timeoutMs: 120_000, fallbackMessage: '中止合并失败' })
+        return { aborted: true }
+      })
     },
 
     /**
@@ -699,30 +855,32 @@ export function createOperations({ ctx, git, scope, directories, preferences, ge
      */
     async checkout(input) {
       const repository = await locate(input)
-      const rebase = await readRebaseState(repository)
-      if (rebase.inProgress) throw new GitError('仓库正在变基中，请先完成或中止变基再切换分支', { code: 'rebase-in-progress' })
-      const branch = typeof input.branch === 'string' ? input.branch.trim() : ''
-      if (branch === '') throw new ScopeError('缺少分支名', 'branch-required')
-      const status = await statusOf(repository)
-      const { local, remote } = await readBranches(git, repository, status.branch)
-      const isRemote = input.remote === true
+      return withRepoLock(repository, async () => {
+        const rebase = await readRebaseState(repository)
+        if (rebase.inProgress) throw new GitError('仓库正在变基中，请先完成或中止变基再切换分支', { code: 'rebase-in-progress' })
+        const branch = typeof input.branch === 'string' ? input.branch.trim() : ''
+        if (branch === '') throw new ScopeError('缺少分支名', 'branch-required')
+        const status = await statusOf(repository)
+        const { local, remote } = await readBranches(git, repository, status.branch)
+        const isRemote = input.remote === true
 
-      if (isRemote) {
-        const target = remote.find(entry => entry.name === branch)
-        if (target === undefined) throw new ScopeError('远程分支不存在', 'branch-not-found')
-        const shortName = branch.includes('/') ? branch.slice(branch.indexOf('/') + 1) : branch
-        const existing = local.find(entry => entry.name === shortName)
-        if (existing !== undefined) {
-          // 本地已有同名分支：直接切过去，不覆盖、不强制。
-          return switchTo(repository, existing.name)
+        if (isRemote) {
+          const target = remote.find(entry => entry.name === branch)
+          if (target === undefined) throw new ScopeError('远程分支不存在', 'branch-not-found')
+          const shortName = branch.includes('/') ? branch.slice(branch.indexOf('/') + 1) : branch
+          const existing = local.find(entry => entry.name === shortName)
+          if (existing !== undefined) {
+            // 本地已有同名分支：直接切过去，不覆盖、不强制。
+            return switchTo(repository, existing.name)
+          }
+          const tracked = await git.safe(repository, ['checkout', '--track', branch])
+          if (tracked.ok) return { branch: shortName, tracking: branch, output: tracked.stdout.trim() }
+          throw checkoutFailure(tracked)
         }
-        const tracked = await git.safe(repository, ['checkout', '--track', branch])
-        if (tracked.ok) return { branch: shortName, tracking: branch, output: tracked.stdout.trim() }
-        throw checkoutFailure(tracked)
-      }
 
-      if (!local.some(entry => entry.name === branch)) throw new ScopeError('本地分支不存在', 'branch-not-found')
-      return switchTo(repository, branch)
+        if (!local.some(entry => entry.name === branch)) throw new ScopeError('本地分支不存在', 'branch-not-found')
+        return switchTo(repository, branch)
+      })
     },
 
     /**
@@ -732,17 +890,19 @@ export function createOperations({ ctx, git, scope, directories, preferences, ge
      */
     async createBranch(input) {
       const repository = await locate(input)
-      const rebase = await readRebaseState(repository)
-      if (rebase.inProgress) throw new GitError('仓库正在变基中，请先完成或中止变基再新建分支', { code: 'rebase-in-progress' })
-      const name = await assertBranchName(git, repository, input.branch)
-      const created = await git.safe(repository, ['checkout', '-b', name])
-      if (created.ok) return { branch: name, output: created.stdout.trim() }
-      throw checkoutFailure(created)
+      return withRepoLock(repository, async () => {
+        const rebase = await readRebaseState(repository)
+        if (rebase.inProgress) throw new GitError('仓库正在变基中，请先完成或中止变基再新建分支', { code: 'rebase-in-progress' })
+        const name = await assertBranchName(git, repository, input.branch)
+        const created = await git.safe(repository, ['checkout', '-b', name])
+        if (created.ok) return { branch: name, output: created.stdout.trim() }
+        throw checkoutFailure(created)
+      })
     },
 
     /**
      * 读取提交历史（隐藏 Merge 由宿主端决定，分页保证条数准确）。
-     * @param {{ repo?: unknown, limit?: unknown, skip?: unknown, includeMerges?: unknown }} input 请求参数。
+     * @param {{ repo?: unknown, limit?: unknown, skip?: unknown, includeMerges?: unknown, query?: unknown }} input 请求参数。
      * @returns {Promise<object>} 一页提交。
      */
     async history(input) {
@@ -752,6 +912,7 @@ export function createOperations({ ctx, git, scope, directories, preferences, ge
         limit: Number(input.limit ?? 30),
         skip: Number(input.skip ?? 0),
         includeMerges: input.includeMerges === true,
+        query: typeof input.query === 'string' ? input.query : '',
       })
       return { ...page, branch: status.branch, detached: status.detached, oid: status.oid }
     },
@@ -784,15 +945,17 @@ export function createOperations({ ctx, git, scope, directories, preferences, ge
      */
     async undoCommit(input) {
       const repository = await locate(input)
-      const rebase = await readRebaseState(repository)
-      if (rebase.inProgress) throw new GitError('仓库正在变基中，请先完成或中止变基再撤销提交', { code: 'rebase-in-progress' })
-      const parent = await git.safe(repository, ['rev-parse', '--verify', 'HEAD~1'])
-      if (!parent.ok) {
-        throw new GitError('当前仓库只有一条初始提交，无法撤销（HEAD~1 不存在）', { code: 'undo-unavailable' })
-      }
-      const status = await statusOf(repository)
-      const output = await git.run(repository, ['reset', '--soft', 'HEAD~1'], { fallbackMessage: '撤销上次提交失败' })
-      return { output: output.trim(), branch: status.branch, wasPushed: (status.ahead ?? 0) === 0 }
+      return withRepoLock(repository, async () => {
+        const rebase = await readRebaseState(repository)
+        if (rebase.inProgress) throw new GitError('仓库正在变基中，请先完成或中止变基再撤销提交', { code: 'rebase-in-progress' })
+        const parent = await git.safe(repository, ['rev-parse', '--verify', 'HEAD~1'])
+        if (!parent.ok) {
+          throw new GitError('当前仓库只有一条初始提交，无法撤销（HEAD~1 不存在）', { code: 'undo-unavailable' })
+        }
+        const status = await statusOf(repository)
+        const output = await git.run(repository, ['reset', '--soft', 'HEAD~1'], { fallbackMessage: '撤销上次提交失败' })
+        return { output: output.trim(), branch: status.branch, wasPushed: (status.ahead ?? 0) === 0 }
+      })
     },
 
     /**
@@ -827,15 +990,17 @@ export function createOperations({ ctx, git, scope, directories, preferences, ge
      */
     async stashPush(input) {
       const repository = await locate(input)
-      const message = typeof input.message === 'string' ? input.message.trim() : ''
-      // 未显式传入时默认包含未跟踪文件。
-      const includeUntracked = input.includeUntracked !== false
-      const args = ['stash', 'push']
-      if (includeUntracked) args.push('-u')
-      if (message !== '') args.push('-m', message)
-      const output = await git.run(repository, args, { timeoutMs: 180_000, fallbackMessage: '储藏失败' })
-      const stashes = await readStashList(git, repository)
-      return { output: output.trim(), stashes }
+      return withRepoLock(repository, async () => {
+        const message = typeof input.message === 'string' ? input.message.trim() : ''
+        // 未显式传入时默认包含未跟踪文件。
+        const includeUntracked = input.includeUntracked !== false
+        const args = ['stash', 'push']
+        if (includeUntracked) args.push('-u')
+        if (message !== '') args.push('-m', message)
+        const output = await git.run(repository, args, { timeoutMs: 180_000, fallbackMessage: '储藏失败' })
+        const stashes = await readStashList(git, repository)
+        return { output: output.trim(), stashes }
+      })
     },
 
     /**
@@ -856,7 +1021,8 @@ export function createOperations({ ctx, git, scope, directories, preferences, ge
      * @returns {Promise<object>} 执行结果。
      */
     async stashApply(input) {
-      return applyStash('apply', input)
+      const repository = await locate(input)
+      return withRepoLock(repository, () => applyStash('apply', input))
     },
 
     /**
@@ -865,7 +1031,8 @@ export function createOperations({ ctx, git, scope, directories, preferences, ge
      * @returns {Promise<object>} 执行结果。
      */
     async stashPop(input) {
-      return applyStash('pop', input)
+      const repository = await locate(input)
+      return withRepoLock(repository, () => applyStash('pop', input))
     },
 
     /**
@@ -875,10 +1042,12 @@ export function createOperations({ ctx, git, scope, directories, preferences, ge
      */
     async stashDrop(input) {
       const repository = await locate(input)
-      const stash = await resolveStash(repository, input.index)
-      await git.run(repository, ['stash', 'drop', stash.ref], { timeoutMs: 120_000, fallbackMessage: '删除储藏失败' })
-      const stashes = await readStashList(git, repository)
-      return { dropped: stash.ref, stashes }
+      return withRepoLock(repository, async () => {
+        const stash = await resolveStash(repository, input.index)
+        await git.run(repository, ['stash', 'drop', stash.ref], { timeoutMs: 120_000, fallbackMessage: '删除储藏失败' })
+        const stashes = await readStashList(git, repository)
+        return { dropped: stash.ref, stashes }
+      })
     },
   }
 }

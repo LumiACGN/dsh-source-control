@@ -5,9 +5,9 @@
  */
 
 import fs from 'node:fs/promises'
-import path from 'node:path'
 
-import { pluginDataPath } from './directories.js'
+import { atomicWriteJson, pluginDataPath } from './directories.js'
+import { ScopeError } from './scope.js'
 
 /** 支持的拉取策略。 */
 const PULL_STRATEGIES = ['rebase', 'merge']
@@ -82,7 +82,7 @@ export function createPreferences(config = {}) {
    */
   async function setPullStrategy(value) {
     if (!PULL_STRATEGIES.includes(/** @type {string} */ (value))) {
-      throw new Error(`不支持的拉取策略：${String(value)}`)
+      throw new ScopeError(`不支持的拉取策略：${String(value)}`, 'strategy-invalid')
     }
     await load()
     state = { ...state, pullStrategy: /** @type {'rebase' | 'merge'} */ (value) }
@@ -107,7 +107,7 @@ export function createPreferences(config = {}) {
   async function setEditor(value) {
     const normalized = normalizeEditor(value)
     if (normalized === 'auto' && value !== 'auto') {
-      throw new Error(`不支持的编辑器偏好：${String(value)}`)
+      throw new ScopeError(`不支持的编辑器偏好：${String(value)}`, 'editor-invalid')
     }
     await load()
     state = { ...state, editor: normalized }
@@ -117,13 +117,11 @@ export function createPreferences(config = {}) {
 
   /** 把当前状态写回磁盘。 */
   async function save() {
-    try {
-      const file = storePath()
-      await fs.mkdir(path.dirname(file), { recursive: true })
-      await fs.writeFile(file, JSON.stringify({ version: STORE_VERSION, pullStrategy: state.pullStrategy, editor: state.editor }, null, 2), 'utf8')
-    } catch {
-      // 写入失败时本次运行仍按新策略执行。
-    }
+    await atomicWriteJson(storePath(), {
+      version: STORE_VERSION,
+      pullStrategy: state.pullStrategy,
+      editor: state.editor,
+    })
   }
 
   return { getPullStrategy, setPullStrategy, getEditor, setEditor, storePath }

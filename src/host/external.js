@@ -5,11 +5,12 @@
  * 用户明确指定编辑器时绝不静默回退到别的编辑器或系统默认程序，找不到就报错。
  */
 
-import { execFile, spawn } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { constants } from 'node:fs'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { ScopeError } from './scope.js'
 
 /** 支持的外部编辑器（按自动模式的优先级）。 */
 export const EDITORS = ['cursor', 'vscode']
@@ -136,6 +137,17 @@ function editorCandidates(id, env = process.env) {
 }
 
 /**
+ * 判断候选路径是否为真实可执行文件（避免 Windows 下把同名目录当成启动器）。
+ * @param {string} candidate 路径。
+ * @returns {Promise<boolean>} 是否为可执行文件。
+ */
+async function isExecutableFile(candidate) {
+  const stats = await fs.stat(candidate).catch(() => null)
+  if (stats === null || !stats.isFile()) return false
+  return fs.access(candidate, constants.X_OK).then(() => true, () => false)
+}
+
+/**
  * 在 PATH 上找编辑器的启动器（Windows 是 `.cmd`，类 Unix 是脚本或软链）。
  * @param {string} id 编辑器 id。
  * @param {NodeJS.ProcessEnv} env 环境变量。
@@ -148,8 +160,7 @@ async function findOnPath(id, env) {
   for (const directory of entries) {
     for (const suffix of suffixes) {
       const candidate = path.join(directory, `${launcher}${suffix}`)
-      const accessible = await fs.access(candidate, constants.X_OK).then(() => true, () => false)
-      if (accessible) return candidate
+      if (await isExecutableFile(candidate)) return candidate
     }
   }
   return null
@@ -170,8 +181,7 @@ async function executableNearShim(shimPath, exeName) {
       if (!entry.isFile()) continue
       if (entry.name.toLowerCase() !== wanted) continue
       const candidate = path.join(directory, entry.name)
-      const accessible = await fs.access(candidate, constants.X_OK).then(() => true, () => false)
-      if (accessible) return candidate
+      if (await isExecutableFile(candidate)) return candidate
     }
     const parent = path.dirname(directory)
     if (parent === directory) break
@@ -188,8 +198,7 @@ async function executableNearShim(shimPath, exeName) {
  */
 async function resolveEditor(id, env) {
   for (const candidate of editorCandidates(id, env)) {
-    const accessible = await fs.access(candidate, constants.X_OK).then(() => true, () => false)
-    if (accessible) return candidate
+    if (await isExecutableFile(candidate)) return candidate
   }
   const shim = await findOnPath(id, env)
   if (shim === null) return null
@@ -371,7 +380,7 @@ export async function openInEditor(absolutePath, preference) {
 export function ignorePattern(relativePath, mode) {
   if (mode === 'extension') {
     const extension = path.posix.extname(relativePath)
-    if (extension === '') throw new Error('该文件没有扩展名，无法按扩展名忽略')
+    if (extension === '') throw new ScopeError('该文件没有扩展名，无法按扩展名忽略', 'ignore-no-extension')
     return `*${extension}`
   }
   return relativePath.replace(/^\/+/, '')

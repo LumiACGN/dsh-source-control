@@ -7,6 +7,7 @@
  */
 
 import fs from 'node:fs/promises'
+import path from 'node:path'
 
 /** 单次返回给前端的 diff 字符上限。 */
 export const DIFF_MAX_CHARS = 200_000
@@ -98,10 +99,15 @@ export async function buildFileDiff(git, repositoryRoot, relativePath, options =
   let isUntracked = false
 
   if (text.trim() === '' && options.staged !== true) {
-    const synthesized = await synthesizeUntrackedDiff(options.absolutePath ?? `${repositoryRoot}/${relativePath}`, relativePath)
+    const synthesized = await synthesizeUntrackedDiff(options.absolutePath ?? path.join(repositoryRoot, ...relativePath.split('/')), relativePath)
     if (synthesized.text.trim() !== '') return synthesized
     isUntracked = true
     return { text: '该文件没有可显示的差异。', truncated: false, binary: false, isUntracked, added: 0, removed: 0, empty: true }
+  }
+
+  const binary = /^(?:Binary files .* differ|GIT binary patch)$/m.test(text)
+  if (binary) {
+    return { text: text.trim() === '' ? '二进制文件，不提供文本预览' : text.trim(), truncated: false, binary: true, isUntracked, added: 0, removed: 0, empty: false }
   }
 
   const truncated = text.length > DIFF_MAX_CHARS

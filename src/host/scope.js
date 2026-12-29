@@ -90,14 +90,51 @@ export function createRepositoryScope(ctx, directories) {
    */
   async function resolveRepositoryPath(repositoryRoot, input) {
     if (typeof input !== 'string' || input.length === 0) throw new ScopeError('缺少文件路径', 'path-required')
-    if (input.includes('\0')) throw new ScopeError('文件路径非法')
-    if (path.isAbsolute(input)) throw new ScopeError('文件路径必须是仓库内相对路径')
+    if (input.includes('\0')) throw new ScopeError('文件路径非法', 'path-invalid')
+    if (path.isAbsolute(input)) throw new ScopeError('文件路径必须是仓库内相对路径', 'path-invalid')
     const normalized = input.replace(/\\/g, '/').replace(/^\.\//, '')
-    if (normalized === '' || normalized === '.') throw new ScopeError('文件路径非法')
+    if (/^[a-zA-Z]:/.test(normalized)) throw new ScopeError('文件路径不能包含驱动器前缀', 'path-invalid')
+    if (normalized === '' || normalized === '.') throw new ScopeError('文件路径非法', 'path-invalid')
     const segments = normalized.split('/')
-    if (segments.some(segment => segment === '..')) throw new ScopeError('文件路径不允许包含上级目录')
+    if (segments.some(segment => segment === '..')) throw new ScopeError('文件路径不允许包含上级目录', 'path-out-of-scope')
+    if (segments[0].toLowerCase() === '.git') throw new ScopeError('不允许直接操作 .git 内部文件', 'git-internal-path')
     const absolute = path.resolve(repositoryRoot, normalized)
-    if (!isInside(repositoryRoot, absolute)) throw new ScopeError('文件路径超出仓库范围')
+    if (!isInside(repositoryRoot, absolute)) throw new ScopeError('文件路径超出仓库范围', 'path-out-of-scope')
+
+    // 检查目标本身是否为悬空符号链接（指向仓库外部的未创建目标同样应拦截）
+    const linkStats = await fs.lstat(absolute).catch(() => null)
+    if (linkStats?.isSymbolicLink()) {
+      const targetReal = await fs.realpath(absolute).catch(() => null)
+      if (targetReal !== null) {
+        if (!isInside(repositoryRoot, targetReal)) {
+          throw new ScopeError('符号链接指向仓库范围之外', 'symlink-out-of-scope')
+        }
+      } else {
+        const rawTarget = await fs.readlink(absolute).catch(() => null)
+        if (rawTarget !== null) {
+          const resolvedTarget = path.resolve(path.dirname(absolute), rawTarget)
+          if (!isInside(repositoryRoot, resolvedTarget)) {
+            throw new ScopeError('符号链接指向仓库范围之外', 'symlink-out-of-scope')
+          }
+        }
+      }
+    }
+
+    // 沿父目录向上找到最近存在的实体，验证 realpath 未逃逸出仓库
+    let probe = absolute
+    for (;;) {
+      const real = await fs.realpath(probe).catch(() => null)
+      if (real !== null) {
+        if (!isInside(repositoryRoot, real)) {
+          throw new ScopeError('符号链接指向仓库范围之外', 'symlink-out-of-scope')
+        }
+        break
+      }
+      const parent = path.dirname(probe)
+      if (parent === probe) break
+      probe = parent
+    }
+
     return { absolute, relative: segments.join('/') }
   }
 

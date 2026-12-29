@@ -10,12 +10,12 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { ScopeError } from './scope.js'
 
-/** 扫描时跳过的目录名（比较时忽略大小写）。 */
+/** 扫描时跳过的目录名（全小写，比较时忽略大小写）。 */
 const SKIPPED_DIRECTORIES = new Set([
   'node_modules', '.git', 'dist', 'vendor', 'build', 'out', 'target',
   'coverage', '.next', '.nuxt', '.svelte-kit', '.turbo', '.cache', '.parcel-cache',
   '.venv', 'venv', 'env', '__pycache__', '.pytest_cache', '.mypy_cache',
-  '.idea', '.vscode', '.gradle', 'obj', 'bin', 'Pods', '.dart_tool', '.terraform',
+  '.idea', '.vscode', '.gradle', 'obj', 'bin', 'pods', '.dart_tool', '.terraform',
 ])
 
 /** 单个工作区最多返回的仓库数，防止异常目录拖慢面板。 */
@@ -64,6 +64,18 @@ export async function readRebaseState(repository) {
 }
 
 /**
+ * 读取仓库是否处于合并中（`.git/MERGE_HEAD`）。
+ * @param {string} repository 仓库工作区路径。
+ * @returns {Promise<{ inProgress: boolean }>} 状态。
+ */
+export async function readMergeState(repository) {
+  const gitDirectory = await resolveGitDirectory(repository)
+  if (gitDirectory === null) return { inProgress: false }
+  const merging = await fs.stat(path.join(gitDirectory, 'MERGE_HEAD')).then(() => true, () => false)
+  return { inProgress: merging }
+}
+
+/**
  * 扫描工作区内的 Git 仓库。
  * @param {string} workspaceRoot 已校验的工作区真实路径。
  * @param {{ maxDepth?: number }} [options] 扫描选项。
@@ -89,7 +101,7 @@ export async function discoverRepositories(workspaceRoot, options = {}) {
     const entries = await fs.readdir(directory, { withFileTypes: true }).catch(() => [])
     const directories = entries
       .filter(entry => entry.isDirectory() && !entry.isSymbolicLink())
-      .filter(entry => !entry.name.startsWith('.') && !SKIPPED_DIRECTORIES.has(entry.name))
+      .filter(entry => !entry.name.startsWith('.') && !SKIPPED_DIRECTORIES.has(entry.name.toLowerCase()))
       .sort((left, right) => collator.compare(left.name, right.name))
     for (const entry of directories) {
       const child = path.join(directory, entry.name)
@@ -114,9 +126,9 @@ export async function discoverRepositories(workspaceRoot, options = {}) {
 function statusLetter(character) {
   switch (character) {
     case 'A': return 'A'
+    case 'C': return 'A'
     case 'D': return 'D'
     case 'R': return 'R'
-    case 'C': return 'C'
     case 'M': return 'M'
     case 'T': return 'M'
     case 'U': return 'C'

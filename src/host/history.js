@@ -8,6 +8,7 @@
 
 import { DIFF_MAX_CHARS, countDiffLines } from './diff.js'
 import { GitError } from './git.js'
+import { ScopeError } from './scope.js'
 
 /** 字段分隔符。 */
 const FIELD = '\u001f'
@@ -24,9 +25,7 @@ const COMMIT_PATTERN = /^[0-9a-f]{7,40}$/i
  */
 function assertCommitHash(value) {
   if (typeof value !== 'string' || !COMMIT_PATTERN.test(value)) {
-    const error = new Error('提交哈希格式非法')
-    error.code = 'commit-invalid'
-    throw error
+    throw new ScopeError('提交哈希格式非法', 'commit-invalid')
   }
   return value
 }
@@ -125,9 +124,11 @@ function parseHistory(stdout) {
 export async function readHistory(git, repository, options = {}) {
   const limit = Math.min(Math.max(Number(options.limit ?? 30), 1), 200)
   const skip = Math.max(Number(options.skip ?? 0), 0)
+  const query = typeof options.query === 'string' ? options.query.trim() : ''
   const format = ['%H', '%h', '%s', '%an', '%ar', '%at', '%P'].join(FIELD) + RECORD
   const args = ['log', `--max-count=${limit + 1}`, `--skip=${skip}`, `--pretty=format:${format}`]
   if (options.includeMerges !== true) args.push('--no-merges')
+  if (query !== '') args.push('--regexp-ignore-case', '--fixed-strings', `--grep=${query}`)
   const result = await git.safe(repository, args)
   if (!result.ok) {
     // 空仓库（还没有任何提交）不算错误。

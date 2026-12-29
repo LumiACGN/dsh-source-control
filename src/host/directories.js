@@ -42,6 +42,39 @@ export function pathKey(target) {
   return process.platform === 'win32' ? resolved.toLowerCase() : resolved
 }
 
+/** 按目标文件路径串行化原子写入，防止并发写破坏 JSON。 */
+const writeQueues = new Map()
+
+/**
+ * 原子写入 JSON 文件（先写临时文件再 rename，并发写入自动排队）。
+ * @param {string} file 目标路径。
+ * @param {unknown} data JSON 数据。
+ * @returns {Promise<void>}
+ */
+export async function atomicWriteJson(file, data) {
+  const key = pathKey(file)
+  const previous = writeQueues.get(key) ?? Promise.resolve()
+  const task = previous.catch(() => {}).then(async () => {
+    const dir = path.dirname(file)
+    await fs.mkdir(dir, { recursive: true })
+    const tmp = `${file}.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2)}.tmp`
+    try {
+      await fs.writeFile(tmp, JSON.stringify(data, null, 2), 'utf8')
+      await fs.rename(tmp, file)
+    } catch (error) {
+      await fs.unlink(tmp).catch(() => {})
+      const message = error instanceof Error ? error.message : String(error)
+      throw new ScopeError(`保存配置失败：${message}`, 'persist-failed')
+    }
+  })
+  writeQueues.set(key, task)
+  try {
+    await task
+  } finally {
+    if (writeQueues.get(key) === task) writeQueues.delete(key)
+  }
+}
+
 /**
  * 创建目录注册表。
  * @param {import('@deepseek-ai/cordis').Context} ctx Host 上下文。
@@ -87,13 +120,10 @@ export function createDirectoryRegistry(ctx, config = {}) {
 
   /** 写回手动目录。 */
   async function save() {
-    try {
-      const file = storePath()
-      await fs.mkdir(path.dirname(file), { recursive: true })
-      await fs.writeFile(file, JSON.stringify({ version: STORE_VERSION, directories: manual.map(entry => ({ title: entry.title, path: entry.path })) }, null, 2), 'utf8')
-    } catch {
-      // 持久化失败不应阻断当前会话的扫描能力。
-    }
+    await atomicWriteJson(storePath(), {
+      version: STORE_VERSION,
+      directories: manual.map(entry => ({ title: entry.title, path: entry.path })),
+    })
   }
 
   /**
@@ -204,6 +234,9 @@ export function createDirectoryRegistry(ctx, config = {}) {
     const stats = await fs.stat(candidate).catch(() => null)
     if (stats === null || !stats.isDirectory()) throw new ScopeError('目录不存在或不是目录', 'directory-not-found')
     const real = await fs.realpath(candidate)
+    if (path.parse(real).root === real) {
+      throw new ScopeError('不能将磁盘根目录添加为扫描目录', 'directory-root-disallowed')
+    }
     if (!manual.some(entry => pathKey(entry.path) === pathKey(real))) {
       manual.push({ id: `manual:${pathKey(real)}`, title: path.basename(real) || real, path: real, kind: 'manual' })
       await save()

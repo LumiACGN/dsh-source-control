@@ -86,8 +86,8 @@ export async function readNumstat(git, repository) {
  * @returns {Promise<{ additions: number, deletions: number, binary: boolean } | null>} 统计。
  */
 export async function countUntrackedFile(absolutePath) {
-  const stats = await fs.stat(absolutePath).catch(() => null)
-  if (stats === null || !stats.isFile() || stats.size > UNTRACKED_MAX_BYTES) return null
+  const stats = await fs.lstat(absolutePath).catch(() => null)
+  if (stats === null || stats.isSymbolicLink() || !stats.isFile() || stats.size > UNTRACKED_MAX_BYTES) return null
   const handle = await fs.open(absolutePath, 'r').catch(() => null)
   if (handle === null) return null
   try {

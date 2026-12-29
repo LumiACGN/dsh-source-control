@@ -13,6 +13,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 
 const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'dsc-host-'))
+try {
 // 手动目录持久化写到临时 profile，避免污染真实配置。
 process.env.DSH_PROFILE_DIR = path.join(root, 'profile')
 
@@ -48,18 +49,18 @@ async function initRepository(directory) {
 
 // 两个独立「DSH 工作区」，与用户的多工作区场景一致
 const workspaceA = path.join(root, 'ws-alpha')
-const workspaceB = path.join(root, 'ws-vksaas')
+const workspaceB = path.join(root, 'ws-beta')
 const repoA = path.join(workspaceA, 'alpha')
 const ignored = path.join(workspaceA, 'node_modules', 'fake')   // 应被跳过的诱饵仓库
 await initRepository(repoA)
 await initRepository(workspaceB)
 await initRepository(ignored)
 
-await fsp.mkdir(path.join(repoA, 'common', 'config'), { recursive: true })
+await fsp.mkdir(path.join(repoA, 'src', 'config'), { recursive: true })
 await fsp.writeFile(path.join(repoA, 'README.md'), '# demo\nchanged\n', 'utf8')
 await fsp.writeFile(path.join(repoA, '未跟踪文件.txt'), 'new file\n', 'utf8')
 await fsp.writeFile(path.join(repoA, 'staged.md'), 'staged\n', 'utf8')
-await fsp.writeFile(path.join(repoA, 'common', 'config', 'main-local.php'), '<?php echo 1;\n', 'utf8')
+await fsp.writeFile(path.join(repoA, 'src', 'config', 'app.config.js'), 'export default {}\n', 'utf8')
 await git(repoA, ['add', 'staged.md'])
 await fsp.writeFile(path.join(workspaceB, 'README.md'), '# demo\nbeta change\n', 'utf8')
 
@@ -67,7 +68,7 @@ await fsp.writeFile(path.join(workspaceB, 'README.md'), '# demo\nbeta change\n',
 const registry = {
   list: () => [
     { id: 'w-a', title: 'alpha-ws', defaultEnvironmentId: 'env-a' },
-    { id: 'w-b', title: 'VK-saas', defaultEnvironmentId: 'env-b' },
+    { id: 'w-b', title: 'beta-ws', defaultEnvironmentId: 'env-b' },
     { id: 'w-missing', title: 'broken', defaultEnvironmentId: 'env-missing' },
   ],
   environments: {
@@ -121,16 +122,16 @@ const operations = createOperations({
 
 // 范围解析：两个工作区都能解析出目录，坏工作区被跳过
 const scopes = await directories.list()
-assert.deepEqual(scopes.map(entry => `${entry.kind}:${entry.title}`), ['workspace:alpha-ws', 'workspace:VK-saas'])
+assert.deepEqual(scopes.map(entry => `${entry.kind}:${entry.title}`), ['workspace:alpha-ws', 'workspace:beta-ws'])
 
 // 聚合扫描：跨工作区、按路径去重、跳过 node_modules 与根目录非仓库的情况
 const overview = await operations.status({ scope: 'all' })
 assert.equal(overview.scanned.length, 2)
 assert.equal(overview.missing.length, 0)
-assert.deepEqual(overview.repositories.map(repo => repo.name).sort(), ['alpha', 'ws-vksaas'])
+assert.deepEqual(overview.repositories.map(repo => repo.name).sort(), ['alpha', 'ws-beta'])
 assert.deepEqual(
   overview.repositories.map(repo => `${repo.workspaceTitle}/${repo.name}`).sort(),
-  ['VK-saas/ws-vksaas', 'alpha-ws/alpha'],
+  ['alpha-ws/alpha', 'beta-ws/ws-beta'],
 )
 assert.equal(overview.total, 4 + 1)
 
@@ -143,7 +144,7 @@ const alphaStatus = await readRepositoryStatus(gitRunner, { path: repoA, name: '
 assert.deepEqual(alphaStatus.staged.map(entry => `${entry.status}:${entry.path}`), ['A:staged.md'])
 assert.deepEqual(alphaStatus.changes.map(entry => `${entry.status}:${entry.path}`), [
   'M:README.md',
-  'U:common/config/main-local.php',
+  'U:src/config/app.config.js',
   'U:未跟踪文件.txt',
 ])
 
@@ -157,15 +158,15 @@ let status = await readRepositoryStatus(gitRunner, { path: repoA, name: 'alpha',
 assert.deepEqual(status.staged.map(entry => entry.path).sort(), ['README.md', 'staged.md', '未跟踪文件.txt'])
 await operations.unstage({ repo: repoA, paths: ['README.md'] })
 status = await readRepositoryStatus(gitRunner, { path: repoA, name: 'alpha', primary: false })
-assert.deepEqual(status.changes.map(entry => entry.path).sort(), ['README.md', 'common/config/main-local.php'])
+assert.deepEqual(status.changes.map(entry => entry.path).sort(), ['README.md', 'src/config/app.config.js'])
 
 // 已暂存 diff
 const stagedDiff = await operations.diff({ repo: repoA, path: 'staged.md', staged: true })
 assert.match(stagedDiff.text, /\+staged/)
 
 // 丢弃未跟踪文件（确认后由前端调用）
-await operations.discard({ repo: repoA, paths: ['common/config/main-local.php'] })
-assert.equal(await fsp.stat(path.join(repoA, 'common', 'config', 'main-local.php')).then(() => true, () => false), false)
+await operations.discard({ repo: repoA, paths: ['src/config/app.config.js'] })
+assert.equal(await fsp.stat(path.join(repoA, 'src', 'config', 'app.config.js')).then(() => true, () => false), false)
 
 // 提交
 await operations.stageAll({ repo: repoA })
@@ -846,4 +847,133 @@ assert.match(undoUnavailable.message, /只有一条初始提交/)
   assert.equal(fallbackReveal.ok, false, '回退实现仍应拒绝非法字符')
 }
 
-console.log('host-git.test.mjs 通过（临时目录 %s）', root)
+// ── R01 / R09 / R16 / R19 / R20 / R21 / R22：安全与边界回归测试 ─────────────
+{
+  // R01: .git 内部路径与盘符前缀拦截
+  const repoReal = await fsp.realpath(repoA)
+  await assert.rejects(() => scope.resolveRepositoryPath(repoReal, '.git/config'), /不允许直接操作 \.git/)
+  await assert.rejects(() => scope.resolveRepositoryPath(repoReal, '.GIT/HEAD'), /不允许直接操作 \.git/)
+  await assert.rejects(() => scope.resolveRepositoryPath(repoReal, 'D:foo'), /驱动器前缀/)
+
+  // R01: 符号链接/junction 逃逸拦截
+  const outsideDir = path.join(root, 'outside-secret')
+  await fsp.mkdir(outsideDir, { recursive: true })
+  await fsp.writeFile(path.join(outsideDir, 'secret.txt'), 'top-secret\n', 'utf8')
+  const escapeLink = path.join(repoA, 'escape-dir')
+  await fsp.symlink(outsideDir, escapeLink, process.platform === 'win32' ? 'junction' : 'dir')
+  await assert.rejects(
+    () => scope.resolveRepositoryPath(repoReal, 'escape-dir/secret.txt'),
+    /符号链接指向仓库范围之外/,
+  )
+  await assert.rejects(() => operations.diff({ repo: repoA, path: 'escape-dir/secret.txt' }), /符号链接/)
+  await fsp.rm(escapeLink, { recursive: false, force: true })
+
+  // R09: GIT_DIR 环境变量污染免疫
+  const savedGitDir = process.env.GIT_DIR
+  process.env.GIT_DIR = path.join(root, 'nonexistent-git-dir')
+  try {
+    const cleanBranch = (await gitRunner.run(repoA, ['branch', '--show-current'])).trim()
+    assert.equal(cleanBranch, 'master')
+  } finally {
+    if (savedGitDir === undefined) delete process.env.GIT_DIR
+    else process.env.GIT_DIR = savedGitDir
+  }
+
+  // R03: 丢弃已暂存新建文件（A）不报错；MM 文件工作区丢弃保留暂存区
+  const discardRepo = path.join(workspaceA, 'discard-work')
+  await initRepository(discardRepo)
+  await fsp.writeFile(path.join(discardRepo, 'added.txt'), 'staged-new\n', 'utf8')
+  await git(discardRepo, ['add', 'added.txt'])
+  await operations.discard({ repo: discardRepo, paths: ['added.txt'], staged: true })
+  assert.equal(await fsp.stat(path.join(discardRepo, 'added.txt')).then(() => true, () => false), false, '已暂存新建文件应被丢弃删除')
+
+  // MM 双状态：工作区丢弃必须保留暂存区改动
+  await fsp.writeFile(path.join(discardRepo, 'README.md'), '# demo\nstaged-v1\n', 'utf8')
+  await git(discardRepo, ['add', 'README.md'])
+  await fsp.writeFile(path.join(discardRepo, 'README.md'), '# demo\nstaged-v1\nworktree-v2\n', 'utf8')
+  await operations.discard({ repo: discardRepo, paths: ['README.md'], staged: false })
+  const afterMmDiscard = await fsp.readFile(path.join(discardRepo, 'README.md'), 'utf8')
+  assert.match(afterMmDiscard, /staged-v1/, 'MM 文件丢弃工作区时必须保留暂存区内容')
+  assert.equal(afterMmDiscard.includes('worktree-v2'), false, 'MM 文件工作区第二次修改应被还原')
+
+  // R03: unborn HEAD 仓库支持 unstage / discard
+  const unbornRepo = path.join(workspaceA, 'unborn-work')
+  await fsp.mkdir(unbornRepo, { recursive: true })
+  await git(unbornRepo, ['init', '-q', '-b', 'main'])
+  await fsp.writeFile(path.join(unbornRepo, 'first.txt'), 'hello\n', 'utf8')
+  await operations.stage({ repo: unbornRepo, paths: ['first.txt'] })
+  await operations.unstage({ repo: unbornRepo, paths: ['first.txt'] })
+  const unbornStatus = await readRepositoryStatus(gitRunner, { path: unbornRepo, name: 'unborn-work', primary: false })
+  assert.equal(unbornStatus.staged.length, 0, 'unborn HEAD 仓库应能取消暂存')
+  await operations.stage({ repo: unbornRepo, paths: ['first.txt'] })
+  await operations.discard({ repo: unbornRepo, paths: ['first.txt'], staged: true })
+  assert.equal(await fsp.stat(path.join(unbornRepo, 'first.txt')).then(() => true, () => false), false)
+
+  // R19: 同一仓库并发 stage 串行执行不报 index.lock
+  const lockRepo = path.join(workspaceA, 'lock-work')
+  await initRepository(lockRepo)
+  for (let i = 0; i < 5; i += 1) {
+    await fsp.writeFile(path.join(lockRepo, `f${i}.txt`), `content ${i}\n`, 'utf8')
+  }
+  await Promise.all([0, 1, 2, 3, 4].map(i => operations.stage({ repo: lockRepo, paths: [`f${i}.txt`] })))
+  const lockStatus = await readRepositoryStatus(gitRunner, { path: lockRepo, name: 'lock-work', primary: false })
+  assert.equal(lockStatus.staged.length, 5, '并发暂存 5 个文件应全部成功无 index.lock 冲突')
+
+  // R16: SKIPPED_DIRECTORIES 忽略大小写
+  const upperIgnore = path.join(root, 'upper-scan')
+  await initRepository(path.join(upperIgnore, 'Node_Modules', 'fake-upper'))
+  await initRepository(path.join(upperIgnore, 'DIST', 'fake-dist'))
+  await initRepository(path.join(upperIgnore, 'real-repo'))
+  const discoveredUpper = await discoverRepositories(upperIgnore, { maxDepth: 2 })
+  assert.deepEqual(discoveredUpper.map(item => item.name), ['real-repo'], '应大小写不敏感跳过 Node_Modules 与 DIST')
+
+  // R20: 拒绝添加磁盘根目录
+  const fsRoot = path.parse(root).root
+  await assert.rejects(() => operations.addDirectory({ path: fsRoot }), /磁盘根目录/)
+
+  // R21: 已跟踪二进制文件修改返回 binary: true, patchable: false
+  const binRepo = path.join(workspaceA, 'bin-work')
+  await initRepository(binRepo)
+  await fsp.writeFile(path.join(binRepo, 'data.bin'), Buffer.from([0x00, 0x01, 0x02, 0x03]))
+  await git(binRepo, ['add', 'data.bin'])
+  await git(binRepo, ['commit', '-q', '-m', 'add bin'])
+  await fsp.writeFile(path.join(binRepo, 'data.bin'), Buffer.from([0x00, 0x01, 0x02, 0x09, 0x0a]))
+  const binDiff = await operations.diff({ repo: binRepo, path: 'data.bin', staged: false })
+  assert.equal(binDiff.binary, true, '已跟踪二进制修改应标为 binary: true')
+  assert.equal(binDiff.patchable, false, '二进制修改不应允许 hunk 操作')
+
+  // R22: PATH 中同名目录不得被误判为编辑器启动器
+  const { detectEditors: detect } = await import('../src/host/external.js')
+  const fakePathDir = path.join(root, 'fake-path-dir')
+  await fsp.mkdir(path.join(fakePathDir, 'code'), { recursive: true })
+  const resDetected = await detect({ PATH: fakePathDir })
+  assert.equal(resDetected.vscode, null, '同名文件夹不应被识别为 VS Code')
+
+  // R21: Merge 策略拉取冲突返回 merge-conflict 且 mergeAbort 可恢复
+  preferenceState.strategy = 'merge'
+  const mergeConflictWork = path.join(workspaceA, 'merge-conflict-work')
+  await git(root, ['clone', '-q', originBare, mergeConflictWork])
+  await configureRepository(mergeConflictWork)
+  await syncRemoteFork()
+  await commitFile(pullOther, 'a.txt', 'remote merge conflict\n', 'feat: remote merge side')
+  await git(pullOther, ['push', '-q', 'origin', 'master'])
+  const beforeMergeHead = await commitFile(mergeConflictWork, 'a.txt', 'local merge conflict\n', 'feat: local merge side')
+  const mergeErr = await operations.sync({ repo: mergeConflictWork }).then(() => null, error => error)
+  assert.equal(mergeErr?.code, 'merge-conflict', 'Merge 冲突应返回 merge-conflict')
+  const mergeStatus = await operations.status({ scope: 'all' })
+  assert.equal(mergeStatus.repositories.find(r => r.path === mergeConflictWork)?.merge?.inProgress, true)
+  const mergeAborted = await operations.mergeAbort({ repo: mergeConflictWork })
+  assert.equal(mergeAborted.aborted, true)
+  assert.equal((await git(mergeConflictWork, ['rev-parse', 'HEAD'])).trim(), beforeMergeHead)
+  preferenceState.strategy = 'rebase'
+
+  // R24: 历史记录服务端 grep 搜索
+  const grepResult = await operations.history({ repo: historyWork, limit: 30, includeMerges: true, query: 'topic commit' })
+  assert.ok(grepResult.commits.some(c => c.subject.includes('topic commit')))
+  assert.equal(grepResult.commits.every(c => c.subject.toLowerCase().includes('topic commit')), true)
+}
+
+console.log('host-git.test.mjs 通过')
+} finally {
+  await fsp.rm(root, { recursive: true, force: true })
+}
