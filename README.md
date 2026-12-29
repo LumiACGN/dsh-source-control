@@ -172,6 +172,38 @@ git clone https://github.com/LumiACGN/dsh-source-control.git
 - 不提供逐行挑选暂存、冲突解决界面与子模块单独面板；提交历史按页加载，不做全库图视图。
 - 未暴露 Agent 工具：这些操作目前只供 UI 使用。
 
+## 待改进（已知技术债）
+
+### 1. 直接复用官方客户端组件，与 `practices.md:36` 的建议冲突
+
+**现状**：`client.js` 通过 `package.json` 的 `dsh.client.external: ["@deepseek-ai/dsh-client-ui-primitives/client"]` 声明模块依赖，在 `factory(require)` 里取官方的 `FileTypeIcon`、`Menu` 与 `Icon*` 图标组件；取不到时退回通用文件页图标与自绘列表（`PRIMITIVES === null` 分支），保证面板不会因上游变化整块崩掉。
+
+**风险**：DSH 自带文档 `skills/dsh-doc/references/practices.md:36` 明确建议第三方插件**不要** require Harness 客户端包——这些包会不打招呼地改，组件一抛错整个插槽就空白。当前做法换来的是与官方文件树/菜单 100% 一致且零维护，崩溃风险靠 `try/catch` 兜住。
+
+**目标终态**（尚未做）：
+
+- **图标**：把官方美术与映射表逐字提取进本插件，然后删掉 `external` 与 require。
+- **菜单**：按 `practices.md:36` 的建议自己写结构，只引用 `--dsw-alias-*`、`--dsw-radius-*`、`--dsw-elevation-*` 等主题 token 复刻观感，不再用 `Menu` 组件。
+- **通知**：保持不变。`ctx.contextMenus.notify()` 是官方**服务**，不涉及客户端包。
+
+**提取清单**（体积为源码字符数，2026-12 时点；路径均在 `app.asar/dsh/node_modules/@deepseek-ai/` 内）：
+
+| 内容 | 来源 | 体积 |
+|---|---|---|
+| 方块美术（48 种全彩 SVG） | `dsh-client-ui-primitives/src/client/code-file-icon-artwork.ts` | 56.5 KB |
+| 类型映射表（48 类型 + 28 文件名 + 前缀/后缀 + 107 扩展名） | 同包 `src/client/code-file-types.ts` | 7.0 KB |
+| 传统类型字形与配色 | 同包 `src/client/FileTypeIcon.tsx`（`FILE_BODY`/`FILE_FOLD` 与 `glyph()` 分支）、`FileTypeIcon.module.css` | 16.6 + 1.0 KB |
+| 方块渲染器 | 同包 `src/client/CodeFileIcon.tsx`（`CODE_FILE_ICON_ID_TOKEN` 需替换为实例 id，否则多实例渐变/裁剪 id 冲突） | 1.1 KB |
+
+**不划算的部分**：官方 `Menu` 不是一个组件，而是一套交互子系统——`Menu.tsx`（35.0 KB）+ `Menu.module.css`（12.9 KB）+ `MenuSurface`（4.8 KB）之外还依赖 `useMenuSubmenu`、`MenuRow`、`SubmenuPanel`、`pointer-grace`、`useModalLayer`、`keyboard-composition`、`focus`、`input-modality`、`SearchField`。照抄等于 fork 官方最复杂的组件，上游一改行为就分叉，因此菜单应走「自己写控件 + 官方 token」。
+
+**预计影响**：`client.js` 从 185.5 KB 升到约 250 KB（图标部分）。
+
+### 2. 未能在开发机验证到的部分
+
+- `dsh.client.external` 在客户端 boot 组装模块图时读取：改了 `package.json` 需要**重启 DSH**（页面刷新通常也可）才生效。若图标显示为通用文件页，说明模块没挂上，面板其余功能不受影响。
+- 「在侧边栏打开 / 在浮窗中打开 / 添加到对话」只在会话工作区覆盖该文件时才出现，需要在真实会话里右键验证。
+
 ## 目录结构
 
 ```
@@ -186,6 +218,8 @@ src/host/repos.js      单目录仓库发现 + porcelain v2 解析
 src/host/diff.js       单文件 Unified Diff 生成
 src/host/history.js    分支列表/校验、提交历史、单次提交文件与补丁
 src/host/messages.js   AI 提交信息生成（llm.stream）
+src/host/external.js   外部编辑器与文件管理器（官方 desktopFiles 不可用时的兜底实现）
+src/host/desktop.js    DSH 官方桌面服务桥接（定位 / 打开 / 打开方式列表）
 client.js              浏览器半：侧栏入口、角标、双栏主面板、Diff 视图
 locale/{zh,en}.json    插件市场展示元数据
 docs/                  详情页插图与说明
