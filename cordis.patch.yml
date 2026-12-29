@@ -1,0 +1,20 @@
+# 源代码管理插件：宿主端注册一条受认证保护的本地接口路由，
+# 浏览器端注册侧边栏入口、角标与主面板。
+#
+# 扫描范围默认是 DSH 全部已登记工作区（目录取自各自默认环境）；
+# extraDirectories 可追加工作区之外的父目录，等价于面板里「管理目录」添加，
+# 只是由配置固定、不写入插件数据文件。
+- insert:
+    - id: source-control
+      name: dsh-source-control
+      config:
+        maxScanDepth: 2
+        messageMaxDiffChars: 12000
+        pollIntervalMs: 20000
+        extraDirectories: []
+        # 提交信息用哪个模型：auxiliary=设置里的辅助模型（默认），primary=默认 Agent 模型
+        messageModel: auxiliary
+        # 拉取策略默认值：rebase（线性历史）/ merge；面板顶部可切换并持久化覆盖
+        pullStrategy: rebase
+        # 同时执行的 git 子进程上限
+        maxConcurrency: 4

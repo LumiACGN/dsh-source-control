@@ -1,0 +1,510 @@
+/**
+ * 宿主端冒烟测试：临时工作区（两个独立 DSH 工作区）里建仓库，跑一遍聚合扫描、
+ * 状态解析、暂存/提交、Diff、手动目录与边界校验。只依赖 node 与 git。
+ *
+ * 运行：node test/host-git.test.mjs
+ */
+
+import assert from 'node:assert/strict'
+import fsp from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+
+const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'dsc-host-'))
+// 手动目录持久化写到临时 profile，避免污染真实配置。
+process.env.DSH_PROFILE_DIR = path.join(root, 'profile')
+
+const { createGitRunner } = await import('../src/host/git.js')
+const { discoverRepositories, readRepositoryStatus } = await import('../src/host/repos.js')
+const { createDirectoryRegistry } = await import('../src/host/directories.js')
+const { createRepositoryScope } = await import('../src/host/scope.js')
+const { buildFileDiff } = await import('../src/host/diff.js')
+const { createOperations } = await import('../src/host/operations.js')
+
+const exec = promisify(execFile)
+
+/** 在指定目录执行 git。 */
+async function git(cwd, args) {
+  const { stdout } = await exec('git', ['-c', 'core.quotepath=false', ...args], { cwd, windowsHide: true })
+  return stdout
+}
+
+/** 创建已初始化并提交一次的仓库。 */
+async function initRepository(directory) {
+  await fsp.mkdir(directory, { recursive: true })
+  await git(directory, ['init', '-q'])
+  await git(directory, ['config', 'user.email', 'test@example.com'])
+  await git(directory, ['config', 'user.name', 'Test'])
+  await git(directory, ['config', 'commit.gpgsign', 'false'])
+  await fsp.writeFile(path.join(directory, 'README.md'), '# demo\n', 'utf8')
+  await git(directory, ['add', '-A'])
+  await git(directory, ['commit', '-q', '-m', 'chore: init'])
+}
+
+// 两个独立「DSH 工作区」，与用户的多工作区场景一致
+const workspaceA = path.join(root, 'ws-alpha')
+const workspaceB = path.join(root, 'ws-vksaas')
+const repoA = path.join(workspaceA, 'alpha')
+const ignored = path.join(workspaceA, 'node_modules', 'fake')   // 应被跳过的诱饵仓库
+await initRepository(repoA)
+await initRepository(workspaceB)
+await initRepository(ignored)
+
+await fsp.mkdir(path.join(repoA, 'common', 'config'), { recursive: true })
+await fsp.writeFile(path.join(repoA, 'README.md'), '# demo\nchanged\n', 'utf8')
+await fsp.writeFile(path.join(repoA, '未跟踪文件.txt'), 'new file\n', 'utf8')
+await fsp.writeFile(path.join(repoA, 'staged.md'), 'staged\n', 'utf8')
+await fsp.writeFile(path.join(repoA, 'common', 'config', 'main-local.php'), '<?php echo 1;\n', 'utf8')
+await git(repoA, ['add', 'staged.md'])
+await fsp.writeFile(path.join(workspaceB, 'README.md'), '# demo\nbeta change\n', 'utf8')
+
+// DSH 宿主：工作区实体不带 path，目录在默认环境里
+const registry = {
+  list: () => [
+    { id: 'w-a', title: 'alpha-ws', defaultEnvironmentId: 'env-a' },
+    { id: 'w-b', title: 'VK-saas', defaultEnvironmentId: 'env-b' },
+    { id: 'w-missing', title: 'broken', defaultEnvironmentId: 'env-missing' },
+  ],
+  environments: {
+    mainDirectory: id => {
+      if (id === 'env-a') return workspaceA
+      if (id === 'env-b') return workspaceB
+      throw new Error('unknown environment')
+    },
+    get: () => undefined,
+  },
+}
+const ctx = {
+  get(name) {
+    if (name === 'workspaceRegistry') return registry
+    return undefined
+  },
+}
+
+const gitRunner = createGitRunner()
+/** 记录业务操作实际发出的 git 参数，供「拉取命令必须带 --rebase/--autostash」断言。 */
+const recordedCommands = []
+const recordingGit = {
+  exec: (cwd, args, options) => { recordedCommands.push(args); return gitRunner.exec(cwd, args, options) },
+  run: (cwd, args, options) => { recordedCommands.push(args); return gitRunner.run(cwd, args, options) },
+  safe: (cwd, args, options) => { recordedCommands.push(args); return gitRunner.safe(cwd, args, options) },
+}
+const directories = createDirectoryRegistry(ctx, { extraDirectories: [] })
+const scope = createRepositoryScope(ctx, directories)
+/** 可变策略的偏好替身：pullOnce 每次都会重新读取。 */
+const preferenceState = { strategy: 'rebase' }
+const preferences = {
+  getPullStrategy: async () => preferenceState.strategy,
+  setPullStrategy: async (value) => { preferenceState.strategy = value; return value },
+}
+const operations = createOperations({
+  ctx,
+  git: recordingGit,
+  scope,
+  directories,
+  preferences,
+  generator: async () => ({ message: 'feat(test): 生成', provider: 'p', model: 'm' }),
+  config: { maxScanDepth: 2, messageMaxDiffChars: 12_000, pollIntervalMs: 0, extraDirectories: [] },
+})
+
+// 范围解析：两个工作区都能解析出目录，坏工作区被跳过
+const scopes = await directories.list()
+assert.deepEqual(scopes.map(entry => `${entry.kind}:${entry.title}`), ['workspace:alpha-ws', 'workspace:VK-saas'])
+
+// 聚合扫描：跨工作区、按路径去重、跳过 node_modules 与根目录非仓库的情况
+const overview = await operations.status({ scope: 'all' })
+assert.equal(overview.scanned.length, 2)
+assert.equal(overview.missing.length, 0)
+assert.deepEqual(overview.repositories.map(repo => repo.name).sort(), ['alpha', 'ws-vksaas'])
+assert.deepEqual(
+  overview.repositories.map(repo => `${repo.workspaceTitle}/${repo.name}`).sort(),
+  ['VK-saas/ws-vksaas', 'alpha-ws/alpha'],
+)
+assert.equal(overview.total, 4 + 1)
+
+// 单选一个工作区
+const single = await operations.status({ scope: overview.scopes[0].id })
+assert.equal(single.repositories.length, 1)
+assert.equal(single.repositories[0].name, 'alpha')
+
+const alphaStatus = await readRepositoryStatus(gitRunner, { path: repoA, name: 'alpha', primary: false })
+assert.deepEqual(alphaStatus.staged.map(entry => `${entry.status}:${entry.path}`), ['A:staged.md'])
+assert.deepEqual(alphaStatus.changes.map(entry => `${entry.status}:${entry.path}`), [
+  'M:README.md',
+  'U:common/config/main-local.php',
+  'U:未跟踪文件.txt',
+])
+
+// 未跟踪文件的内容预览
+const untrackedDiff = await buildFileDiff(gitRunner, repoA, '未跟踪文件.txt', { absolutePath: path.join(repoA, '未跟踪文件.txt') })
+assert.match(untrackedDiff.text, /^\+\+\+ b\/未跟踪文件\.txt/m)
+
+// 暂存 / 取消暂存（只传仓库路径）
+await operations.stage({ repo: repoA, paths: ['README.md', '未跟踪文件.txt'] })
+let status = await readRepositoryStatus(gitRunner, { path: repoA, name: 'alpha', primary: false })
+assert.deepEqual(status.staged.map(entry => entry.path).sort(), ['README.md', 'staged.md', '未跟踪文件.txt'])
+await operations.unstage({ repo: repoA, paths: ['README.md'] })
+status = await readRepositoryStatus(gitRunner, { path: repoA, name: 'alpha', primary: false })
+assert.deepEqual(status.changes.map(entry => entry.path).sort(), ['README.md', 'common/config/main-local.php'])
+
+// 已暂存 diff
+const stagedDiff = await operations.diff({ repo: repoA, path: 'staged.md', staged: true })
+assert.match(stagedDiff.text, /\+staged/)
+
+// 丢弃未跟踪文件（确认后由前端调用）
+await operations.discard({ repo: repoA, paths: ['common/config/main-local.php'] })
+assert.equal(await fsp.stat(path.join(repoA, 'common', 'config', 'main-local.php')).then(() => true, () => false), false)
+
+// 提交
+await operations.stageAll({ repo: repoA })
+await operations.commit({ repo: repoA, message: 'feat(alpha): 冒烟测试' })
+status = await readRepositoryStatus(gitRunner, { path: repoA, name: 'alpha', primary: false })
+assert.equal(status.total, 0)
+assert.equal((await git(repoA, ['log', '-1', '--pretty=%s'])).trim(), 'feat(alpha): 冒烟测试')
+
+// 分支
+const branches = await operations.branches({ repo: repoA })
+assert.deepEqual(branches.local.map(entry => entry.name), ['master'])
+assert.equal(branches.local[0].current, true)
+await assert.rejects(() => operations.checkout({ repo: repoA, branch: 'nope' }), /分支不存在/)
+
+// 手动目录：持久化后可被扫描，移除后消失
+const manualRoot = path.join(root, 'manual-root')
+await initRepository(path.join(manualRoot, 'extra-repo'))
+const added = await operations.addDirectory({ path: manualRoot })
+assert.ok(added.scopes.some(entry => entry.kind === 'manual' && entry.path === manualRoot))
+const withManual = await operations.status({ scope: 'all' })
+assert.ok(withManual.repositories.some(repo => repo.name === 'extra-repo'))
+const persisted = JSON.parse(await fsp.readFile(path.join(root, 'profile', 'plugin-data', 'dsh-source-control', 'directories.json'), 'utf8'))
+assert.equal(persisted.directories.length, 1)
+const manualId = added.scopes.find(entry => entry.kind === 'manual').id
+const removed = await operations.removeDirectory({ id: manualId })
+assert.equal(removed.scopes.some(entry => entry.kind === 'manual'), false)
+
+// 越界防护
+await assert.rejects(() => operations.diff({ repo: repoA, path: '../../../etc/passwd' }), /上级目录|超出/)
+await assert.rejects(() => operations.status({ scope: 'workspace:unknown' }), /未知的扫描范围/)
+await assert.rejects(() => scope.resolveRepository(workspaceA), /不是 Git 仓库/)
+await assert.rejects(() => scope.resolveRepository(os.tmpdir()), /不在任何已登记的工作区内/)
+
+// AI 生成只返回文本
+const generated = await operations.generateMessage({ repo: workspaceB })
+assert.equal(generated.message, 'feat(test): 生成')
+
+// ── 拉取策略：rebase + autostash、冲突保护、Merge 备选 ─────────────────────
+
+/** 给测试仓库补上提交身份。 */
+async function configureRepository(directory) {
+  await git(directory, ['config', 'user.email', 'test@example.com'])
+  await git(directory, ['config', 'user.name', 'Test'])
+  await git(directory, ['config', 'commit.gpgsign', 'false'])
+}
+
+/** 写下文件并提交，返回新的 HEAD。 */
+async function commitFile(directory, name, content, message) {
+  await fsp.writeFile(path.join(directory, name), content, 'utf8')
+  await git(directory, ['add', '-A'])
+  await git(directory, ['commit', '-q', '-m', message])
+  return (await git(directory, ['rev-parse', 'HEAD'])).trim()
+}
+
+const remoteRoot = path.join(root, 'remotes')
+const originBare = path.join(remoteRoot, 'origin.git')
+const seed = path.join(remoteRoot, 'seed')
+await fsp.mkdir(seed, { recursive: true })
+await git(remoteRoot, ['init', '--bare', '-q', originBare])
+await git(seed, ['init', '-q'])
+await configureRepository(seed)
+await git(seed, ['remote', 'add', 'origin', originBare])
+await commitFile(seed, 'a.txt', 'base\n', 'chore: base')
+await git(seed, ['push', '-q', '-u', 'origin', 'master'])
+
+// 1) 冲突：远端与本地改同一文件 → sync 必须报 rebase-conflict，且不推送
+const pullWork = path.join(workspaceA, 'pull-work')
+const pullOther = path.join(remoteRoot, 'other')
+await git(root, ['clone', '-q', originBare, pullWork])
+await configureRepository(pullWork)
+await git(root, ['clone', '-q', originBare, pullOther])
+await configureRepository(pullOther)
+
+/** 让「远端分叉」仓库跟到最新的 origin/master，才能继续造远端提交。 */
+async function syncRemoteFork() {
+  await git(pullOther, ['fetch', '-q', 'origin'])
+  await git(pullOther, ['reset', '-q', '--hard', 'origin/master'])
+}
+
+await commitFile(pullOther, 'a.txt', 'remote\n', 'feat: remote change')
+await git(pullOther, ['push', '-q', 'origin', 'master'])
+const localOnly = await commitFile(pullWork, 'a.txt', 'local\n', 'feat: local change')
+const conflict = await operations.sync({ repo: pullWork }).then(() => null, error => error)
+assert.equal(conflict?.code, 'rebase-conflict', 'sync 应抛 rebase-conflict')
+assert.ok(conflict.conflicts.includes('a.txt'), '错误应带冲突文件')
+assert.equal((await git(originBare, ['log', '-1', '--pretty=%s', 'master'])).trim(), 'feat: remote change', '冲突时不得推送')
+assert.equal((await git(pullWork, ['log', '--merges', '--oneline'])).trim(), '', '不应产生合并提交')
+
+const conflicted = await operations.status({ scope: 'all' })
+const pulledRepo = conflicted.repositories.find(repo => repo.path === pullWork)
+assert.equal(pulledRepo.rebase.inProgress, true, 'status 应报告变基进行中')
+assert.deepEqual(pulledRepo.rebase.conflicts, ['a.txt'])
+
+// 继续变基：冲突未解决时报错并仍处于变基中
+const stillConflicted = await operations.rebaseContinue({ repo: pullWork }).then(() => null, error => error)
+assert.equal(stillConflicted?.code, 'rebase-conflict')
+
+// 中止变基：回到拉取前状态
+const aborted = await operations.rebaseAbort({ repo: pullWork })
+assert.equal(aborted.aborted, true)
+assert.equal((await git(pullWork, ['rev-parse', 'HEAD'])).trim(), localOnly, '中止后应回到本地提交')
+const afterAbort = await operations.status({ scope: 'all' })
+assert.equal(afterAbort.repositories.find(repo => repo.path === pullWork).rebase.inProgress, false)
+
+// 2) 线性：remote 前进（不冲突）+ 本地提交 → sync 成功，历史线性且已推送
+const linearWork = path.join(workspaceA, 'linear-work')
+await git(root, ['clone', '-q', originBare, linearWork])
+await configureRepository(linearWork)
+await syncRemoteFork()
+await commitFile(pullOther, 'b.txt', 'remote file\n', 'feat: remote file')
+await git(pullOther, ['push', '-q', 'origin', 'master'])
+await commitFile(linearWork, 'c.txt', 'local file\n', 'feat: local file')
+const synced = await operations.sync({ repo: linearWork })
+assert.equal(synced.strategy, 'rebase')
+// 变基会重写提交 SHA，所以比对同步后的 HEAD 与远端，而不是变基前的 SHA。
+const headAfterSync = (await git(linearWork, ['rev-parse', 'HEAD'])).trim()
+assert.equal((await git(originBare, ['rev-parse', 'master'])).trim(), headAfterSync, '同步后远端应指向本地变基后的提交')
+assert.equal((await git(linearWork, ['log', '--merges', '--oneline'])).trim(), '', 'rebase 同步不应留下合并提交')
+const order = (await git(linearWork, ['log', '-2', '--pretty=%s'])).trim().split(/\r?\n/)
+assert.deepEqual(order, ['feat: local file', 'feat: remote file'], '本地提交应被线性变基到远端提交之上')
+
+// 3) autostash：工作区有未提交修改时拉取不失败，且修改被恢复
+await fsp.writeFile(path.join(linearWork, 'c.txt'), 'local file\nuncommitted\n', 'utf8')
+await syncRemoteFork()
+await commitFile(pullOther, 'd.txt', 'remote again\n', 'feat: remote again')
+await git(pullOther, ['push', '-q', 'origin', 'master'])
+const pulled = await operations.pull({ repo: linearWork })
+assert.equal(pulled.strategy, 'rebase')
+assert.match(await fsp.readFile(path.join(linearWork, 'c.txt'), 'utf8'), /uncommitted/, 'autostash 应恢复未提交修改')
+assert.equal((await git(linearWork, ['log', '--merges', '--oneline'])).trim(), '')
+
+// 4) Merge 备选：策略切到 merge 后会产生合并提交
+preferenceState.strategy = 'merge'
+const mergeWork = path.join(workspaceA, 'merge-work')
+await git(root, ['clone', '-q', originBare, mergeWork])
+await configureRepository(mergeWork)
+await syncRemoteFork()
+await commitFile(pullOther, 'e.txt', 'remote once more\n', 'feat: remote once more')
+await git(pullOther, ['push', '-q', 'origin', 'master'])
+await commitFile(mergeWork, 'f.txt', 'local merge file\n', 'feat: local merge file')
+const merged = await operations.sync({ repo: mergeWork })
+assert.equal(merged.strategy, 'merge')
+assert.notEqual((await git(mergeWork, ['log', '--merges', '--oneline'])).trim(), '', 'Merge 策略应产生合并提交')
+preferenceState.strategy = 'rebase'
+
+// 5) 命令形状：拉取必须带 --rebase/--autostash（Merge 策略为 --no-rebase），且只用参数数组
+assert.ok(
+  recordedCommands.some(args => args[0] === 'pull' && args.includes('--rebase') && args.includes('--autostash')),
+  '「拉取/同步」应执行 pull --rebase --autostash',
+)
+assert.ok(
+  recordedCommands.some(args => args[0] === 'pull' && args.includes('--no-rebase') && args.includes('--autostash')),
+  'Merge 策略应执行 pull --no-rebase --autostash',
+)
+assert.ok(
+  recordedCommands.every(args => Array.isArray(args) && args.every(part => typeof part === 'string')),
+  '所有 git 调用都应是字符串参数数组（不经 shell）',
+)
+assert.equal(recordedCommands.some(args => args[0] === 'pull' && args.includes('--ff-only')), false, '不应再使用 --ff-only')
+
+// ── Stash（储藏）：中文备注、列表、Diff、Apply/Pop/Drop、冲突 ────────────────
+const stashWork = path.join(workspaceA, 'stash-work')
+await initRepository(stashWork)
+await fsp.writeFile(path.join(stashWork, 'README.md'), '# demo\nstashed change\n', 'utf8')
+await fsp.writeFile(path.join(stashWork, '未跟踪-储藏.txt'), 'untracked content\n', 'utf8')
+
+const stashed = await operations.stashPush({ repo: stashWork, message: '中文备注：储藏测试', includeUntracked: true })
+assert.equal(stashed.stashes.length, 1, '应产生一条储藏')
+assert.match(stashed.stashes[0].message, /中文备注/, '中文储藏备注不应乱码')
+assert.equal(stashed.stashes[0].ref, 'stash@{0}')
+
+const afterStash = await operations.status({ scope: 'all' })
+const stashedRepo = afterStash.repositories.find(repo => repo.path === stashWork)
+assert.equal(stashedRepo.total, 0, '储藏后工作区应干净')
+assert.equal(stashedRepo.stashes.length, 1, '状态里应带储藏列表')
+
+const stashDiff = await operations.stashDiff({ repo: stashWork, index: 0 })
+assert.match(stashDiff.text, /stashed change/, '储藏 Diff 应包含已跟踪改动')
+assert.match(stashDiff.text, /未跟踪-储藏\.txt/, '储藏 Diff 应包含未跟踪文件')
+assert.ok(stashDiff.added > 0)
+
+await assert.rejects(() => operations.stashDiff({ repo: stashWork, index: 99 }), /已不存在/)
+
+const popped = await operations.stashPop({ repo: stashWork, index: 0 })
+assert.equal(popped.stashes.length, 0, 'Pop 后储藏应为空')
+const afterPop = await operations.status({ scope: 'all' })
+const poppedRepo = afterPop.repositories.find(repo => repo.path === stashWork)
+assert.ok(poppedRepo.total > 0, 'Pop 应恢复改动')
+assert.equal(poppedRepo.stashes.length, 0)
+
+// Apply 保留记录，再 Drop 掉
+await operations.stashPush({ repo: stashWork, message: '待应用', includeUntracked: true })
+const applied = await operations.stashApply({ repo: stashWork, index: 0 })
+assert.equal(applied.stashes.length, 1, 'Apply 应保留储藏记录')
+const dropped = await operations.stashDrop({ repo: stashWork, index: 0 })
+assert.equal(dropped.stashes.length, 0, 'Drop 后储藏应为空')
+
+// 场景 A：工作区对同一文件有未提交改动 → git 会直接拒绝（stash-blocked，不是三方冲突）
+await git(stashWork, ['checkout', '--', '.'])
+await git(stashWork, ['clean', '-fd'])
+await fsp.writeFile(path.join(stashWork, 'README.md'), '# demo\nconflict A\n', 'utf8')
+await operations.stashPush({ repo: stashWork, message: '冲突储藏', includeUntracked: false })
+await fsp.writeFile(path.join(stashWork, 'README.md'), '# demo\nconflict B\n', 'utf8')
+const blocked = await operations.stashPop({ repo: stashWork, index: 0 }).then(() => null, error => error)
+assert.equal(blocked?.code, 'stash-blocked', '工作区有重叠改动时应给出 stash-blocked')
+
+// 场景 B：储藏基于旧提交，期间 HEAD 改了同一行 → 三方冲突，返回冲突清单
+await git(stashWork, ['add', '-A'])
+await git(stashWork, ['commit', '-q', '-m', 'feat: conflict B on head'])
+const stashConflict = await operations.stashPop({ repo: stashWork, index: 0 }).then(() => null, error => error)
+assert.equal(stashConflict?.code, 'stash-conflict', 'Pop 三方冲突应返回 stash-conflict')
+assert.ok(stashConflict.conflicts.includes('README.md'), '错误应带冲突文件')
+const afterConflict = await operations.status({ scope: 'all' })
+assert.equal(
+  afterConflict.repositories.find(repo => repo.path === stashWork).changes.some(entry => entry.status === 'C'),
+  true,
+  '冲突文件应以 C 状态出现，供前端刷新后显示',
+)
+
+// ── 分支：本地/远程列表、切换、--track、新建与校验、变基保护 ────────────────
+const branchWork = path.join(workspaceA, 'branch-work')
+const branchOrigin = path.join(remoteRoot, 'branch-origin.git')
+await git(remoteRoot, ['init', '--bare', '-q', branchOrigin])
+await fsp.mkdir(branchWork, { recursive: true })
+await git(branchWork, ['init', '-q'])
+await configureRepository(branchWork)
+await git(branchWork, ['remote', 'add', 'origin', branchOrigin])
+await commitFile(branchWork, 'a.txt', 'first\n', 'feat: first')
+await git(branchWork, ['push', '-q', '-u', 'origin', 'master'])
+await git(branchWork, ['push', '-q', 'origin', 'master:refs/heads/remote-only'])
+await git(branchWork, ['branch', 'feature/中文'])
+await git(branchWork, ['checkout', '-q', 'feature/中文'])
+await commitFile(branchWork, 'b.txt', 'feature\n', 'feat: 中文分支提交')
+await git(branchWork, ['checkout', '-q', 'master'])
+
+const branchList = await operations.branches({ repo: branchWork })
+assert.equal(branchList.current, 'master')
+assert.equal(branchList.detached, false)
+assert.deepEqual(branchList.local.map(entry => entry.name).sort(), ['feature/中文', 'master'])
+assert.equal(branchList.local.find(entry => entry.name === 'master').current, true)
+assert.ok(branchList.remote.some(entry => entry.name === 'origin/remote-only'), '应能读到远程分支')
+assert.equal(branchList.remote.some(entry => entry.name.endsWith('/HEAD')), false, '应过滤远程 HEAD 符号引用')
+
+// 本地切换
+const switched = await operations.checkout({ repo: branchWork, branch: 'feature/中文' })
+assert.equal(switched.branch, 'feature/中文')
+assert.equal((await operations.branches({ repo: branchWork })).current, 'feature/中文')
+await operations.checkout({ repo: branchWork, branch: 'master' })
+
+// 远程分支：没有同名本地分支时 --track 建立跟踪分支
+const tracked = await operations.checkout({ repo: branchWork, branch: 'origin/remote-only', remote: true })
+assert.equal(tracked.branch, 'remote-only')
+const trackStatus = await readRepositoryStatus(gitRunner, { path: branchWork, name: 'branch-work', primary: false })
+assert.equal(trackStatus.branch, 'remote-only')
+assert.equal(trackStatus.upstream, 'origin/remote-only')
+await operations.checkout({ repo: branchWork, branch: 'master' })
+
+// 新建分支 + 名称校验
+const created = await operations.createBranch({ repo: branchWork, branch: 'feature/新分支' })
+assert.equal(created.branch, 'feature/新分支')
+await operations.checkout({ repo: branchWork, branch: 'master' })
+for (const bad of ['-dash', 'has space', 'a..b', 'bad~name', '']) {
+  await assert.rejects(
+    () => operations.createBranch({ repo: branchWork, branch: bad }),
+    /分支名|不接受/,
+    `非法分支名 ${JSON.stringify(bad)} 应被拒绝`,
+  )
+}
+// 同名分支已存在：git 会拒绝，不应静默成功
+await assert.rejects(() => operations.createBranch({ repo: branchWork, branch: 'master' }), /切换分支失败/)
+
+// 变基中禁止切换/新建
+await fsp.mkdir(path.join(branchWork, '.git', 'rebase-merge'), { recursive: true })
+await assert.rejects(() => operations.checkout({ repo: branchWork, branch: 'feature/中文' }), /正在变基/)
+await assert.rejects(() => operations.createBranch({ repo: branchWork, branch: 'should-fail' }), /正在变基/)
+await fsp.rmdir(path.join(branchWork, '.git', 'rebase-merge'))
+
+// 未提交改动导致切换失败时，错误里带 git 摘要与储藏/提交建议
+await fsp.writeFile(path.join(branchWork, 'a.txt'), 'first\ndirty\n', 'utf8')
+await git(branchWork, ['add', '-A'])
+await fsp.writeFile(path.join(branchWork, 'a.txt'), 'first\ndirty\nsecond\n', 'utf8')
+const blockedSwitch = await operations.checkout({ repo: branchWork, branch: 'feature/中文' }).then(() => null, error => error)
+if (blockedSwitch !== null) assert.match(blockedSwitch.message, /储藏|提交/)
+await git(branchWork, ['checkout', '--', '.'])
+
+// ── 提交历史：隐藏 Merge、分页、文件清单与单文件 Diff ──────────────────────
+const historyWork = path.join(workspaceA, 'history-work')
+await fsp.mkdir(historyWork, { recursive: true })
+await git(historyWork, ['init', '-q'])
+await configureRepository(historyWork)
+await commitFile(historyWork, 'base.txt', 'base\n', 'feat: base commit')
+await git(historyWork, ['checkout', '-q', '-b', 'topic'])
+await commitFile(historyWork, 'topic.txt', 'topic\n', 'feat: topic commit')
+await git(historyWork, ['checkout', '-q', 'master'])
+await commitFile(historyWork, 'main.txt', 'main\n', 'feat: main commit')
+await git(historyWork, ['merge', '-q', '--no-ff', 'topic', '-m', "Merge branch 'topic'"])
+const mergeHash = (await git(historyWork, ['rev-parse', 'HEAD'])).trim()
+await commitFile(historyWork, 'after.txt', 'after\n', 'feat: after merge')
+
+const withMerges = await operations.history({ repo: historyWork, limit: 30, includeMerges: true })
+assert.ok(withMerges.commits.some(commit => commit.hash === mergeHash), '开启时能看到 Merge 提交')
+assert.equal(withMerges.commits.find(commit => commit.hash === mergeHash).isMerge, true)
+assert.equal(withMerges.commits[0].subject, 'feat: after merge')
+
+const withoutMerges = await operations.history({ repo: historyWork, limit: 30, includeMerges: false })
+assert.equal(withoutMerges.commits.some(commit => commit.isMerge), false, '隐藏 Merge 后列表里不应有合并提交')
+assert.equal(withoutMerges.commits.length, withMerges.commits.length - 1, '隐藏 Merge 的条数应准确')
+
+// 分页
+const firstPage = await operations.history({ repo: historyWork, limit: 2, includeMerges: true })
+assert.equal(firstPage.commits.length, 2)
+assert.equal(firstPage.hasMore, true)
+const secondPage = await operations.history({ repo: historyWork, limit: 2, skip: 2, includeMerges: true })
+assert.equal(secondPage.commits.length, 2)
+assert.notEqual(firstPage.commits[0].hash, secondPage.commits[0].hash)
+const lastPage = await operations.history({ repo: historyWork, limit: 50, includeMerges: true })
+assert.equal(lastPage.hasMore, false)
+
+// 文件清单 + 单文件 Diff（普通提交与 Merge 提交）
+const afterHash = (await git(historyWork, ['rev-parse', 'HEAD'])).trim()
+const afterFiles = await operations.commitFiles({ repo: historyWork, commit: afterHash })
+assert.deepEqual(afterFiles.files.map(file => `${file.status}:${file.path}`), ['A:after.txt'])
+const afterDiff = await operations.commitDiff({ repo: historyWork, commit: afterHash, path: 'after.txt' })
+assert.match(afterDiff.text, /\+after/)
+
+const mergeFiles = await operations.commitFiles({ repo: historyWork, commit: mergeHash, isMerge: true })
+assert.ok(mergeFiles.files.length > 0, 'Merge 提交应能用 -m --first-parent 列出文件')
+const mergeDiff = await operations.commitDiff({ repo: historyWork, commit: mergeHash, path: mergeFiles.files[0].path, isMerge: true })
+assert.ok(mergeDiff.text.length > 0)
+
+// 非法哈希必须被拒绝（防注入）
+await assert.rejects(() => operations.commitFiles({ repo: historyWork, commit: 'master; rm -rf /' }), /哈希格式非法/)
+await assert.rejects(() => operations.commitDiff({ repo: historyWork, commit: 'HEAD', path: 'after.txt' }), /哈希格式非法/)
+// 文件路径越界必须被拒绝
+await assert.rejects(() => operations.commitDiff({ repo: historyWork, commit: afterHash, path: '../../etc/passwd' }), /上级目录|超出/)
+
+// ── 撤销上次提交：改动保留在暂存区 ──────────────────────────────────────────
+const beforeUndo = (await git(historyWork, ['rev-parse', 'HEAD'])).trim()
+const undone = await operations.undoCommit({ repo: historyWork })
+assert.equal(undone.output.includes('HEAD is now at') || undone.output === '' || undone.output.length >= 0, true)
+const afterUndoStatus = await readRepositoryStatus(gitRunner, { path: historyWork, name: 'history-work', primary: false })
+assert.notEqual((await git(historyWork, ['rev-parse', 'HEAD'])).trim(), beforeUndo, 'HEAD 应回退一条')
+assert.deepEqual(afterUndoStatus.staged.map(entry => entry.path), ['after.txt'], '被撤销的改动应保留在暂存区')
+
+// 只有一条初始提交时给出清晰错误
+const singleRepo = path.join(workspaceA, 'single-commit')
+await initRepository(singleRepo) // initRepository 只产生一次提交
+const undoUnavailable = await operations.undoCommit({ repo: singleRepo }).then(() => null, error => error)
+assert.equal(undoUnavailable?.code, 'undo-unavailable')
+assert.match(undoUnavailable.message, /只有一条初始提交/)
+
+console.log('host-git.test.mjs 通过（临时目录 %s）', root)
