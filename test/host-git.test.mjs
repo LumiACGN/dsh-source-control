@@ -104,7 +104,7 @@ const preferences = {
   setPullStrategy: async (value) => { preferenceState.strategy = value; return value },
   getEditor: async () => preferenceState.editor,
   setEditor: async (value) => {
-    if (!['auto', 'cursor', 'code', 'system'].includes(value)) throw new Error(`不支持的编辑器偏好：${value}`)
+    if (!['auto', 'cursor', 'vscode', 'system'].includes(value)) throw new Error(`不支持的编辑器偏好：${value}`)
     preferenceState.editor = value
     return value
   },
@@ -706,15 +706,15 @@ assert.match(undoUnavailable.message, /只有一条初始提交/)
 // ── V4-4：编辑器偏好与探测 ───────────────────────────────────────────────────
 {
   assert.equal(await preferences.getEditor(), 'auto')
-  const saved = await operations.setEditor({ editor: 'code' })
-  assert.equal(saved.editor, 'code')
+  const saved = await operations.setEditor({ editor: 'vscode' })
+  assert.equal(saved.editor, 'vscode')
   await assert.rejects(() => operations.setEditor({ editor: 'vim' }), /不支持的编辑器/)
   await operations.setEditor({ editor: 'auto' })
 
   const boot = await operations.bootstrap()
   assert.equal(boot.editor, 'auto')
   assert.equal(typeof boot.editors, 'object')
-  assert.ok('cursor' in boot.editors && 'code' in boot.editors)
+  assert.ok('cursor' in boot.editors && 'vscode' in boot.editors)
 
   // 真实偏好存储：编辑器偏好落盘并可读回
   const { createPreferences } = await import('../src/host/preferences.js')
@@ -737,9 +737,42 @@ assert.match(undoUnavailable.message, /只有一条初始提交/)
     await fsp.chmod(path.join(bin, 'code'), 0o755)
   }
   const detected = await detectEditors({ PATH: bin })
-  assert.ok(detected.code !== null, '应从 PATH 上的启动器解析出编辑器')
-  assert.match(detected.code, /Code\.exe$|[\\/]code$/)
+  assert.ok(detected.vscode !== null, '应从 PATH 上的启动器解析出编辑器')
+  assert.match(detected.vscode, /Code\.exe$|[\\/]code$/)
   assert.equal(detected.cursor, null)
+
+  // 历史偏好值 code → vscode 迁移
+  const settingsFile = store.storePath()
+  await fsp.mkdir(path.dirname(settingsFile), { recursive: true })
+  await fsp.writeFile(settingsFile, JSON.stringify({ version: 1, pullStrategy: 'rebase', editor: 'code' }), 'utf8')
+  assert.equal(await createPreferences({ pullStrategy: 'rebase' }).getEditor(), 'vscode', '旧的 code 偏好应迁移为 vscode')
+  await createPreferences({ pullStrategy: 'rebase' }).setEditor('auto')
+
+  // 明确指定编辑器却找不到时必须直接报错，绝不回退到别的编辑器或系统默认
+  const { openInEditor: launchEditor, revealPath } = await import('../src/host/external.js')
+  const savedEnv = {
+    PATH: process.env.PATH,
+    LOCALAPPDATA: process.env.LOCALAPPDATA,
+    ProgramFiles: process.env.ProgramFiles,
+    'ProgramFiles(x86)': process.env['ProgramFiles(x86)'],
+  }
+  process.env.PATH = ''
+  process.env.LOCALAPPDATA = ''
+  process.env.ProgramFiles = ''
+  process.env['ProgramFiles(x86)'] = ''
+  const missingEditor = await launchEditor(path.join(root, 'no-such-file.md'), 'vscode').then(() => null, error => error)
+  process.env.PATH = savedEnv.PATH
+  process.env.LOCALAPPDATA = savedEnv.LOCALAPPDATA
+  process.env.ProgramFiles = savedEnv.ProgramFiles
+  process.env['ProgramFiles(x86)'] = savedEnv['ProgramFiles(x86)']
+  assert.equal(missingEditor?.code, 'editor-not-found', '指定 VS Code 但找不到时应直接报错')
+  assert.match(missingEditor.message, /没有找到 VS Code/)
+
+  // 未知偏好与非法的定位路径
+  await assert.rejects(() => launchEditor(path.join(root, 'x.md'), 'vim'), /不支持的编辑器偏好/)
+  const badReveal = await revealPath(path.join(root, 'a"b.txt'))
+  assert.equal(badReveal.ok, false)
+  assert.match(badReveal.reason, /不允许的字符/)
 }
 
 console.log('host-git.test.mjs 通过（临时目录 %s）', root)

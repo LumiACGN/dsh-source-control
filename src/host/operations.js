@@ -17,6 +17,7 @@ import { ALL_SCOPES, pathKey } from './directories.js'
 import { assertBranchName, readBranches, readCommitFileDiff, readCommitFiles, readHistory } from './history.js'
 import { annotateUntracked, readNumstat } from './numstat.js'
 import { applyPatch as runApplyPatch, buildHunkPatch, buildLinesPatch, splitDiff } from './patch.js'
+import { EDITOR_PREFERENCES } from './preferences.js'
 import { discoverRepositories, readRebaseState, readRepositoryStatus } from './repos.js'
 import { ScopeError } from './scope.js'
 import { readStashDiff, readStashList } from './stash.js'
@@ -366,7 +367,14 @@ export function createOperations({ ctx, git, scope, directories, preferences, ge
     async revealFile(input) {
       const repository = await locate(input)
       const file = await scope.resolveRepositoryPath(repository, input.path)
-      return { ok: await revealPath(file.absolute), path: file.relative }
+      const result = await revealPath(file.absolute)
+      if (result.ok !== true) {
+        throw new GitError(
+          `无法在文件管理器中定位：${result.reason ?? '未知原因'}（${file.absolute}）`,
+          { code: 'reveal-failed', summary: result.reason ?? '' },
+        )
+      }
+      return { ok: true, via: result.via, path: file.relative, absolutePath: file.absolute }
     },
 
     /**
@@ -377,9 +385,21 @@ export function createOperations({ ctx, git, scope, directories, preferences, ge
     async openFileInEditor(input) {
       const repository = await locate(input)
       const file = await scope.resolveRepositoryPath(repository, input.path)
-      const preference = await preferences.getEditor()
-      const result = await openInEditor(file.absolute, preference)
-      return { ...result, preference, path: file.relative, absolutePath: file.absolute }
+      // 前端每次调用都显式带上当前偏好；缺省时才回落到持久化值，避免用旧缓存。
+      const stored = await preferences.getEditor()
+      const requested = typeof input.editor === 'string' && EDITOR_PREFERENCES.includes(input.editor)
+        ? input.editor
+        : stored
+      try {
+        const result = await openInEditor(file.absolute, requested)
+        return { ...result, preference: requested, path: file.relative, absolutePath: file.absolute }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        const code = typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'string'
+          ? error.code
+          : 'editor-failed'
+        throw new GitError(message, { code })
+      }
     },
 
     /**

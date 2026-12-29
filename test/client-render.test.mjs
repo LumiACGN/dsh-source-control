@@ -150,7 +150,7 @@ for (const repo of repositories) {
   }
 }
 const routes = {
-  bootstrap: { scopes, defaultScope: 'all', pullStrategy: 'rebase', hasModel: true, limits: { maxDiffChars: 12_000, pollIntervalMs: 0, maxScanDepth: 2 }, store: '/tmp/directories.json' },
+  bootstrap: { scopes, defaultScope: 'all', pullStrategy: 'rebase', editor: 'auto', editors: { cursor: null, vscode: null }, hasModel: true, limits: { maxDiffChars: 12_000, pollIntervalMs: 0, maxScanDepth: 2 }, store: '/tmp/directories.json' },
   status: {
     scope: 'all',
     scopes,
@@ -493,6 +493,8 @@ assert.ok(styleText.includes('.dsc-textarea{') && styleText.includes('min-height
 assert.ok(styleText.includes('line-height:18px') && styleText.includes('resize:none'), '输入框应行高固定、禁止手动缩放')
 assert.equal(styleText.includes('padding:6px 30px 6px 8px'), false, '输入框不应再给右侧图标留白')
 assert.equal(styleText.includes('.dsc-ai{'), false, '旧的内嵌 AI 图标样式应已删除')
+assert.ok(styleText.includes('dsc-toast-error{background:light-dark(#fdecec,#4a1d1f)'), '错误提示应为高对比度浅/深双色')
+assert.ok(styleText.includes('color:light-dark(#8f1d1d,#ffd7d5)'), '错误提示文字应清晰可读')
 for (const legacy of ['#101216', '#1a1d22', '#20242a', '#e8ebef', 'dsc-bg:#15171a']) {
   assert.equal(styleText.includes(legacy), false, `不应残留写死颜色 ${legacy}`)
 }
@@ -817,7 +819,7 @@ assert.ok(contextRow !== null, '文件行应绑定右键菜单')
 controller.openContextMenu(alphaRepoV4(), { path: 'README.md', status: 'M' }, { x: 30, y: 30 })
 tree = main.Component({ ...face })
 text = textOf(tree)
-for (const label of ['复制相对路径', '复制绝对路径', '在资源管理器中定位', '用外部编辑器打开', '加入 .gitignore']) {
+for (const label of ['复制相对路径', '复制绝对路径', '在资源管理器中定位', '用系统默认程序打开', '加入 .gitignore']) {
   assert.ok(text.includes(label), `右键菜单缺少「${label}」`)
 }
 clipboardLog.length = 0
@@ -857,10 +859,32 @@ text = textOf(tree)
 assert.ok(text.includes('外部工具') && text.includes('编辑器偏好'), '应有外部工具设置')
 assert.ok(text.includes('自动（优先 Cursor / VS Code）'), '应有自动选项')
 calls.length = 0
-await controller.setEditor('code')
-assert.deepEqual(calls.find(entry => entry.action === 'setEditor')?.payload, { editor: 'code' })
-assert.equal(controller.store.getState().editor, 'code')
+await controller.setEditor('vscode')
+assert.deepEqual(calls.find(entry => entry.action === 'setEditor')?.payload, { editor: 'vscode' })
+assert.equal(controller.store.getState().editor, 'vscode')
+tree = main.Component({ ...face })
+const radios = []
+walk(tree, (item) => {
+  if (typeof item.props?.className === 'string' && item.props.className.startsWith('dsc-radio')) radios.push(item)
+})
+const activeRadios = radios.filter(item => item.props.className.includes('dsc-radio-active'))
+assert.equal(activeRadios.length, 1, '只有当前偏好那一项应高亮')
+assert.ok(textOf(activeRadios[0]).includes('VS Code'), '高亮项应是 VS Code')
+const onDots = []
+walk(tree, (item) => { if (item.props?.['data-on'] === 'true') onDots.push(item) })
+assert.equal(onDots.length, 1, '绿点只应出现在选中项')
 controller.closeSettings()
+
+// 右键菜单文字反映当前生效目标，并显式携带偏好
+controller.openContextMenu(alphaRepoV4(), { path: 'README.md', status: 'M' }, { x: 20, y: 20 })
+tree = main.Component({ ...face })
+assert.ok(textOf(tree).includes('用 VS Code 打开'), '菜单应显示当前生效的编辑器')
+controller.closeContextMenu()
+callLog.length = 0
+calls.length = 0
+await controller.openInEditor(alphaRepoV4(), 'README.md')
+assert.equal(calls.find(entry => entry.action === 'openFileInEditor')?.payload.editor, 'vscode', '应显式带上当前偏好')
+await controller.setEditor('auto')
 
 // Hunk 与行级操作：仅工作区/已暂存的文本差异可用
 const originalDiffRoute = routes.diff

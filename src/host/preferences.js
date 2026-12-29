@@ -11,8 +11,8 @@ import { pluginDataPath } from './directories.js'
 
 /** 支持的拉取策略。 */
 const PULL_STRATEGIES = ['rebase', 'merge']
-/** 支持的外部编辑器偏好。 */
-export const EDITOR_PREFERENCES = ['auto', 'cursor', 'code', 'system']
+/** 支持的外部编辑器偏好（`vscode` 为规范值，历史值 `code` 自动迁移）。 */
+export const EDITOR_PREFERENCES = ['auto', 'cursor', 'vscode', 'system']
 
 /** 持久化结构版本。 */
 const STORE_VERSION = 1
@@ -92,7 +92,7 @@ export function createPreferences(config = {}) {
 
   /**
    * 当前外部编辑器偏好。
-   * @returns {Promise<'auto' | 'cursor' | 'code' | 'system'>} 偏好。
+   * @returns {Promise<'auto' | 'cursor' | 'vscode' | 'system'>} 偏好。
    */
   async function getEditor() {
     const current = await load()
@@ -102,14 +102,15 @@ export function createPreferences(config = {}) {
   /**
    * 保存外部编辑器偏好。
    * @param {unknown} value 偏好值。
-   * @returns {Promise<'auto' | 'cursor' | 'code' | 'system'>} 保存后的偏好。
+   * @returns {Promise<'auto' | 'cursor' | 'vscode' | 'system'>} 保存后的偏好。
    */
   async function setEditor(value) {
-    if (!EDITOR_PREFERENCES.includes(/** @type {string} */ (value))) {
+    const normalized = normalizeEditor(value)
+    if (normalized === 'auto' && value !== 'auto') {
       throw new Error(`不支持的编辑器偏好：${String(value)}`)
     }
     await load()
-    state = { ...state, editor: /** @type {'auto' | 'cursor' | 'code' | 'system'} */ (value) }
+    state = { ...state, editor: normalized }
     await save()
     return state.editor
   }
@@ -131,8 +132,9 @@ export function createPreferences(config = {}) {
 /**
  * 归一化编辑器偏好。
  * @param {unknown} value 原始值。
- * @returns {'auto' | 'cursor' | 'code' | 'system'} 合法偏好。
+ * @returns {'auto' | 'cursor' | 'vscode' | 'system'} 合法偏好。
  */
 function normalizeEditor(value) {
-  return EDITOR_PREFERENCES.includes(/** @type {string} */ (value)) ? /** @type {'auto' | 'cursor' | 'code' | 'system'} */ (value) : 'auto'
+  if (value === 'code') return 'vscode'
+  return EDITOR_PREFERENCES.includes(/** @type {string} */ (value)) ? /** @type {'auto' | 'cursor' | 'vscode' | 'system'} */ (value) : 'auto'
 }

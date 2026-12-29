@@ -143,6 +143,9 @@ window.__ModuleLoader__.load({
         editorSystem: 'System default',
         editorCursor: 'Cursor',
         editorCode: 'VS Code',
+        openWithCursor: 'Open with Cursor',
+        openWithVSCode: 'Open with VS Code',
+        openWithSystem: 'Open with the system default app',
         externalTools: 'External tools',
         editorPreference: 'Editor preference',
         editorsDetected: 'Detected: {list}',
@@ -324,6 +327,9 @@ window.__ModuleLoader__.load({
         editorSystem: '系统默认',
         editorCursor: 'Cursor',
         editorCode: 'VS Code',
+        openWithCursor: '用 Cursor 打开',
+        openWithVSCode: '用 VS Code 打开',
+        openWithSystem: '用系统默认程序打开',
         externalTools: '外部工具',
         editorPreference: '编辑器偏好',
         editorsDetected: '已检测：{list}',
@@ -1984,10 +1990,12 @@ window.__ModuleLoader__.load({
        */
       async function openInEditor(repo, relativePath) {
         try {
-          const result = await call('openFileInEditor', { repo: repo.path, path: relativePath })
+          // 每次都用 store 里的当前偏好，避免拿到初始化时的旧缓存。
+          const editor = store.getState().editor
+          const result = await call('openFileInEditor', { repo: repo.path, path: relativePath, editor })
           const names = {
             cursor: runtime.t('editorCursor'),
-            code: runtime.t('editorCode'),
+            vscode: runtime.t('editorCode'),
             system: runtime.t('editorSystem'),
           }
           toast('success', runtime.t('editorOpened', { editor: names[result?.used] ?? runtime.t('editorSystem') }))
@@ -2586,8 +2594,15 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
 .dsc-branch-item.dsc-current{color:var(--dsc-ok);cursor:default}
 .dsc-toasts{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);z-index:60;display:flex;flex-direction:column;gap:6px;align-items:center;pointer-events:none}
 .dsc-toast{max-width:520px;padding:6px 12px;border-radius:8px;font-size:11.5px;color:var(--dsw-alias-toast-label,var(--dsc-text));background:var(--dsw-alias-toast-bg,var(--dsc-surface));border:1px solid var(--dsc-border-strong);box-shadow:0 8px 24px rgba(0,0,0,.2);white-space:pre-wrap;word-break:break-word}
-.dsc-toast.dsc-toast-success{border-color:var(--dsc-ok)}
-.dsc-toast.dsc-toast-error{border-color:var(--dsc-danger);color:var(--dsc-danger)}
+.dsc-toast{background:light-dark(#ffffff,#24292f);color:light-dark(#1f2328,#eef1f4);border-color:light-dark(rgba(0,0,0,.14),rgba(255,255,255,.18))}
+.dsc-toast.dsc-toast-success{background:light-dark(#eef8f0,#16301f);color:light-dark(#0f5c25,#b7f7c1);border-color:light-dark(#9ad3a9,#2f6b3a)}
+.dsc-toast.dsc-toast-error{background:light-dark(#fdecec,#4a1d1f);color:light-dark(#8f1d1d,#ffd7d5);border-color:light-dark(#f0a8a4,#a33a3a)}
+.dsc-radio{display:flex;align-items:center;gap:8px;width:100%;padding:6px 8px;border:1px solid transparent;border-radius:6px;background:transparent;color:var(--dsc-text);font:inherit;font-size:11.5px;text-align:left;cursor:pointer}
+.dsc-radio:hover{background:var(--dsc-hover)}
+.dsc-radio.dsc-radio-active{background:var(--dsc-active);border-color:var(--dsc-accent)}
+.dsc-radio-dot{flex:none;width:11px;height:11px;border-radius:50%;border:1.5px solid var(--dsc-border-strong)}
+.dsc-radio-dot[data-on='true']{border-color:var(--dsc-ok);background:var(--dsc-ok);box-shadow:inset 0 0 0 2px var(--dsc-surface)}
+.dsc-radio-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 `
 
     // ---------------------------------------------------------------- 组件
@@ -3518,6 +3533,16 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
 
       const repo = { path: menu.repoPath }
       const entry = { path: menu.path, status: menu.status }
+      const state = controller.store.getState()
+      const preference = state.editor
+      const detected = state.editors ?? {}
+      // 菜单文字直接反映“这次会用什么打开”，方便一眼确认偏好已生效。
+      const effective = preference === 'auto'
+        ? (detected.cursor != null ? 'cursor' : (detected.vscode != null ? 'vscode' : 'system'))
+        : (preference === 'cursor' || preference === 'vscode' || preference === 'system' ? preference : 'system')
+      const editorText = effective === 'cursor'
+        ? t('openWithCursor')
+        : (effective === 'vscode' ? t('openWithVSCode') : t('openWithSystem'))
       const item = (key, label) => h('button', {
         key,
         type: 'button',
@@ -3540,7 +3565,7 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
         item('absolute', { text: t('copyAbsolutePath'), run: () => { void controller.copyPath(repo, menu.path, true) } }),
         h('div', { key: 'sep-1', className: 'dsc-menu-sep' }),
         item('reveal', { text: t('revealInFolder'), run: () => { void controller.revealFile(repo, menu.path) } }),
-        item('editor', { text: t('openInEditor'), run: () => { void controller.openInEditor(repo, menu.path) } }),
+        item('editor', { text: editorText, run: () => { void controller.openInEditor(repo, menu.path) } }),
         h('div', { key: 'sep-2', className: 'dsc-menu-sep' }),
         item('ignore', { text: t('addToGitignore'), run: () => controller.openIgnoreDialog(repo, entry) }))
     }
@@ -3582,7 +3607,7 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
       const options = [
         ['auto', t('editorAuto')],
         ['cursor', t('editorCursor')],
-        ['code', t('editorCode')],
+        ['vscode', t('editorCode')],
         ['system', t('editorSystem')],
       ]
       const detected = Object.entries(state.editors ?? {})
@@ -3595,9 +3620,16 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
           h('div', { className: 'dsc-list' }, options.map(([value, label]) => h('button', {
             key: value,
             type: 'button',
-            className: `dsc-branch-item${state.editor === value ? ' dsc-current' : ''}`,
+            className: `dsc-radio${state.editor === value ? ' dsc-radio-active' : ''}`,
+            'aria-pressed': state.editor === value,
             onClick: () => { void controller.setEditor(value) },
-          }, state.editor === value ? '●' : '', label))),
+          },
+            h('span', {
+              key: 'dot',
+              className: 'dsc-radio-dot',
+              'data-on': state.editor === value ? 'true' : 'false',
+            }),
+            h('span', { key: 'label', className: 'dsc-radio-label' }, label)))),
           h('div', { className: 'dsc-note' }, detected.length === 0 ? t('editorsNone') : t('editorsDetected', { list: detected.join(', ') })),
           h('div', { className: 'dsc-modal-actions' },
             h('button', { type: 'button', className: 'dsc-btn', onClick: () => controller.closeSettings() }, t('close')))))
