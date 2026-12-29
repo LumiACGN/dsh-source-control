@@ -7,7 +7,7 @@
  * - 统一关闭交互式凭据提示，避免操作挂起。
  */
 
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 
 /** 单次命令的输出上限：大仓库的 diff/status 也能容纳。 */
 const MAX_BUFFER_BYTES = 32 * 1024 * 1024
@@ -140,5 +140,55 @@ export function createGitRunner(options = {}) {
     }
   }
 
-  return { exec, run, safe }
+  /**
+   * 把一段文本通过 stdin 交给 git（补丁只能这样传，避免写临时文件或拼 shell）。
+   * @param {string} cwd 仓库目录。
+   * @param {string[]} args 子命令参数。
+   * @param {string} input 写入 stdin 的内容。
+   * @param {{ timeoutMs?: number }} [runOptions]
+   * @returns {Promise<{ ok: boolean, stdout: string, stderr: string, summary: string }>} 结果。
+   */
+  function applyInput(cwd, args, input, runOptions = {}) {
+    const fullArgs = ['-c', 'core.quotepath=false', ...args]
+    return new Promise((resolve) => {
+      let settled = false
+      const finish = result => {
+        if (settled) return
+        settled = true
+        resolve(result)
+      }
+      const child = spawn('git', fullArgs, {
+        cwd,
+        windowsHide: true,
+        env: {
+          ...process.env,
+          GIT_TERMINAL_PROMPT: '0',
+          GIT_OPTIONAL_LOCKS: '0',
+          GIT_PAGER: 'cat',
+        },
+      })
+      let stdout = ''
+      let stderr = ''
+      const timer = setTimeout(() => {
+        child.kill()
+        finish({ ok: false, stdout, stderr: stderr === '' ? 'git apply 执行超时' : stderr, summary: 'git apply 执行超时' })
+      }, runOptions.timeoutMs ?? timeoutMs)
+      child.stdout.setEncoding('utf8')
+      child.stderr.setEncoding('utf8')
+      child.stdout.on('data', chunk => { stdout += chunk })
+      child.stderr.on('data', chunk => { stderr += chunk })
+      child.on('error', (error) => {
+        clearTimeout(timer)
+        finish({ ok: false, stdout, stderr, summary: error.message })
+      })
+      child.on('close', (code) => {
+        clearTimeout(timer)
+        finish({ ok: code === 0, stdout, stderr, summary: summarizeStderr(stderr) })
+      })
+      child.stdin.on('error', () => {})
+      child.stdin.end(input, 'utf8')
+    })
+  }
+
+  return { exec, run, safe, applyInput }
 }

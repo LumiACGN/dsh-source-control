@@ -138,6 +138,17 @@ repositories.push({
   stashes: [],
   rebase: { inProgress: false, conflicts: [] },
 })
+// 行数统计由宿主端 numstat 提供，这里给真实条目补上确定值。
+for (const repo of repositories) {
+  for (const entry of repo.staged) {
+    entry.additions = entry.path === 'staged.md' ? 5 : 1
+    entry.deletions = 0
+  }
+  for (const entry of repo.changes) {
+    entry.additions = entry.path === 'README.md' ? 2 : 1
+    entry.deletions = entry.path === 'README.md' ? 1 : 0
+  }
+}
 const routes = {
   bootstrap: { scopes, defaultScope: 'all', pullStrategy: 'rebase', hasModel: true, limits: { maxDiffChars: 12_000, pollIntervalMs: 0, maxScanDepth: 2 }, store: '/tmp/directories.json' },
   status: {
@@ -198,9 +209,12 @@ const routes = {
 
 // ------------------------------------------------------------ 假浏览器环境
 let captured = null
+/** 复制路径的断言用。 */
+const clipboardLog = []
 const fakeWindow = {
   __ModuleLoader__: { load(spec) { captured = spec } },
   localStorage: { getItem: () => null, setItem: () => {} },
+  navigator: { clipboard: { writeText: async text => { clipboardLog.push(text) } } },
   addEventListener: () => {},
   removeEventListener: () => {},
   // toast / 菜单等内部用 window.setTimeout，这里接真实定时器以便 await。
@@ -677,24 +691,26 @@ routes.branches = originalBranchesRoute
 calls.length = 0
 await controller.openHistory(alphaRepoV3())
 await new Promise(resolve => setTimeout(resolve, 15))
-assert.equal(controller.store.getState().historyHideMerges, true, '隐藏 Merge 默认开启')
-assert.equal(calls.find(entry => entry.action === 'history')?.payload.includeMerges, false, '默认请求应带 --no-merges')
+assert.equal(controller.store.getState().historyHideMerges, false, '默认展示全部提交（隐藏 Merge 关闭）')
+assert.equal(calls.find(entry => entry.action === 'history')?.payload.includeMerges, true, '默认请求应包含 Merge 提交')
 tree = main.Component({ ...face })
 text = textOf(tree)
 assert.ok(text.includes('alpha') && text.includes('master'), '历史面板顶部应显示仓库与分支')
 assert.ok(text.includes('feat: 中文提交标题'), '应列出提交标题')
-assert.equal(collect(tree, 'className').some(name => name.includes('dsc-merge-tag')), false, '隐藏 Merge 时不应出现 Merge 标签')
+assert.equal(collect(tree, 'className').some(name => name.includes('dsc-merge-tag')), true, '默认展示 Merge 提交并带标签')
 
 // 关闭隐藏 Merge：出现合并提交与标签
-await controller.setHideMerges(false)
+await controller.setHideMerges(true)
 await new Promise(resolve => setTimeout(resolve, 15))
-assert.equal(calls.filter(entry => entry.action === 'history').at(-1)?.payload.includeMerges, true, '关闭隐藏后应请求全部提交')
+assert.equal(calls.filter(entry => entry.action === 'history').at(-1)?.payload.includeMerges, false, '开启隐藏后应请求 --no-merges')
 tree = main.Component({ ...face })
 text = textOf(tree)
-assert.ok(text.includes("Merge branch 'topic'"), '关闭隐藏后能看到合并提交')
-assert.equal(collect(tree, 'className').some(name => name.includes('dsc-merge-tag')), true, '合并提交应带 Merge 标签')
+assert.equal(text.includes("Merge branch 'topic'"), false, '隐藏后列表不应出现合并提交')
+assert.equal(collect(tree, 'className').some(name => name.includes('dsc-merge-tag')), false, '隐藏后不应有 Merge 标签')
 
 // 选中提交 → 文件清单 → 只读 Diff
+await controller.setHideMerges(false) // 恢复展示，才能选中合并提交
+await new Promise(resolve => setTimeout(resolve, 10))
 calls.length = 0
 await controller.selectCommit(mergeCommit)
 await new Promise(resolve => setTimeout(resolve, 10))
@@ -755,6 +771,122 @@ controller.undoCommit(alphaRepoV3())
 controller.acceptConfirm()
 await new Promise(resolve => setTimeout(resolve, 20))
 assert.equal(calls.find(entry => entry.action === 'undoCommit')?.payload.repo, alphaRepoV3().path, '确认后应调用 undoCommit')
+
+// ── V4：增删行数 / 文件图标 / 右键菜单 / Hunk 与行级操作 ────────────────────
+const alphaRepoV4 = () => controller.store.getState().repositories.find(repo => repo.name === 'alpha')
+await controller.openDiff(alphaRepoV4(), 'README.md', false)
+await new Promise(resolve => setTimeout(resolve, 15))
+tree = main.Component({ ...face })
+text = textOf(tree)
+assert.ok(text.includes('2+') && text.includes('1-'), '文件行应显示增删行数')
+assert.ok(collect(tree, 'className').includes('dsc-count-add'), '新增行数应有专属样式')
+assert.ok(collect(tree, 'className').includes('dsc-count-del'), '删除行数应有专属样式')
+assert.ok(collect(tree, 'className').filter(name => name === 'dsc-ficon').length > 0, '文件行应渲染类型图标')
+let contextRow = null
+walk(tree, (item) => {
+  if (item.props?.onContextMenu !== undefined && typeof item.props.className === 'string' && item.props.className.startsWith('dsc-file')) contextRow = item
+})
+assert.ok(contextRow !== null, '文件行应绑定右键菜单')
+
+// 右键菜单：五项齐备，位置与行为正确
+controller.openContextMenu(alphaRepoV4(), { path: 'README.md', status: 'M' }, { x: 30, y: 30 })
+tree = main.Component({ ...face })
+text = textOf(tree)
+for (const label of ['复制相对路径', '复制绝对路径', '在资源管理器中定位', '用外部编辑器打开', '加入 .gitignore']) {
+  assert.ok(text.includes(label), `右键菜单缺少「${label}」`)
+}
+clipboardLog.length = 0
+await controller.copyPath(alphaRepoV4(), 'README.md', false)
+assert.deepEqual(clipboardLog, ['README.md'], '复制相对路径')
+clipboardLog.length = 0
+await controller.copyPath(alphaRepoV4(), 'README.md', true)
+assert.ok(clipboardLog[0].includes(alphaRepoV4().path) && clipboardLog[0].endsWith('README.md'), '复制绝对路径')
+
+callLog.length = 0
+await controller.revealFile(alphaRepoV4(), 'README.md')
+await controller.openInEditor(alphaRepoV4(), 'README.md')
+assert.ok(callLog.includes('revealFile'), '应调用定位接口')
+assert.ok(callLog.includes('openFileInEditor'), '应调用外部编辑器接口')
+
+// 加入 .gitignore：确认框带已跟踪提示与两种规则
+controller.openIgnoreDialog(alphaRepoV4(), { path: 'README.md', status: 'M' })
+tree = main.Component({ ...face })
+text = textOf(tree)
+assert.ok(text.includes('加入 .gitignore'))
+assert.ok(text.includes('忽略此文件（README.md）'))
+assert.ok(text.includes('忽略该扩展名（*.md）'))
+assert.ok(text.includes('仅对未跟踪文件生效'), '已跟踪文件应提示 .gitignore 不生效')
+calls.length = 0
+await controller.confirmIgnore('extension')
+assert.deepEqual(
+  calls.find(entry => entry.action === 'addToGitignore')?.payload,
+  { repo: alphaRepoV4().path, path: 'README.md', mode: 'extension' },
+  '应提交扩展名规则',
+)
+controller.closeContextMenu()
+
+// 外部工具设置：编辑器偏好可切换
+controller.openSettings()
+tree = main.Component({ ...face })
+text = textOf(tree)
+assert.ok(text.includes('外部工具') && text.includes('编辑器偏好'), '应有外部工具设置')
+assert.ok(text.includes('自动（优先 Cursor / VS Code）'), '应有自动选项')
+calls.length = 0
+await controller.setEditor('code')
+assert.deepEqual(calls.find(entry => entry.action === 'setEditor')?.payload, { editor: 'code' })
+assert.equal(controller.store.getState().editor, 'code')
+controller.closeSettings()
+
+// Hunk 与行级操作：仅工作区/已暂存的文本差异可用
+const originalDiffRoute = routes.diff
+routes.diff = {
+  text: 'diff --git a/README.md b/README.md\nindex 111..222 100644\n--- a/README.md\n+++ b/README.md\n@@ -1,3 +1,4 @@\n line one\n-old two\n+new two\n+new three\n line four\n',
+  added: 2,
+  removed: 1,
+  truncated: false,
+  isUntracked: false,
+  patchable: true,
+}
+await controller.openDiff(alphaRepoV4(), 'README.md', false)
+await new Promise(resolve => setTimeout(resolve, 15))
+tree = main.Component({ ...face })
+text = textOf(tree)
+assert.ok(text.includes('暂存此块') && text.includes('丢弃此块'), '未暂存 Diff 应有 Hunk 操作按钮')
+controller.selectLine(0, 2)
+controller.selectLine(0, 3, { shift: true })
+tree = main.Component({ ...face })
+text = textOf(tree)
+assert.ok(text.includes('暂存选中行（2）'), '选中两行后应出现行级暂存按钮')
+assert.equal(collect(tree, 'className').filter(name => name.includes('dsc-line-selected')).length, 2, '两行应高亮')
+calls.length = 0
+await controller.applySelectedLines(
+  alphaRepoV4(),
+  { path: 'README.md', staged: false },
+  { index: 0, header: '@@ -1,3 +1,4 @@' },
+  'stage',
+)
+await new Promise(resolve => setTimeout(resolve, 20))
+const linePatch = calls.find(entry => entry.action === 'applyPatch')
+assert.deepEqual(linePatch?.payload.lines, [2, 3], '应提交选中行号')
+assert.equal(linePatch?.payload.action, 'stage')
+assert.equal(linePatch?.payload.hunkHeader, '@@ -1,3 +1,4 @@')
+
+// 已暂存视图：只有取消暂存整块
+await controller.openDiff(alphaRepoV4(), 'README.md', true)
+await new Promise(resolve => setTimeout(resolve, 15))
+tree = main.Component({ ...face })
+assert.ok(textOf(tree).includes('取消暂存此块'), '已暂存 Diff 应提供取消暂存此块')
+
+// 丢弃 hunk 需二次确认
+controller.applyHunk(alphaRepoV4(), { path: 'README.md', staged: false }, { index: 0, header: '@@ -1,3 +1,4 @@' }, 'discard')
+tree = main.Component({ ...face })
+assert.ok(textOf(tree).includes('确认丢弃此块改动？'), '丢弃 Hunk 必须二次确认')
+controller.closeConfirm()
+controller.clearLineSelection()
+
+// 提交历史/储藏不做行级操作（patchable 缺省为 false）
+assert.equal(controller.store.getState().diff?.patchable, true)
+routes.diff = originalDiffRoute
 
 controller.dispose()
 console.log('client-render.test.mjs 通过（临时目录 %s）', root)

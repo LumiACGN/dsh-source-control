@@ -11,6 +11,8 @@ import { pluginDataPath } from './directories.js'
 
 /** 支持的拉取策略。 */
 const PULL_STRATEGIES = ['rebase', 'merge']
+/** 支持的外部编辑器偏好。 */
+export const EDITOR_PREFERENCES = ['auto', 'cursor', 'code', 'system']
 
 /** 持久化结构版本。 */
 const STORE_VERSION = 1
@@ -52,16 +54,16 @@ export function createPreferences(config = {}) {
         const text = await fs.readFile(storePath(), 'utf8')
         const parsed = JSON.parse(text)
         state = parsed?.version === STORE_VERSION
-          ? { pullStrategy: normalizeStrategy(parsed.pullStrategy, fallback) }
-          : { pullStrategy: fallback }
+          ? { pullStrategy: normalizeStrategy(parsed.pullStrategy, fallback), editor: normalizeEditor(parsed.editor) }
+          : { pullStrategy: fallback, editor: 'auto' }
       } catch {
-        state = { pullStrategy: fallback }
+        state = { pullStrategy: fallback, editor: 'auto' }
       } finally {
         loading = null
       }
     })()
     await loading
-    return state ?? { pullStrategy: fallback }
+    return state ?? { pullStrategy: fallback, editor: 'auto' }
   }
 
   /**
@@ -84,15 +86,53 @@ export function createPreferences(config = {}) {
     }
     await load()
     state = { ...state, pullStrategy: /** @type {'rebase' | 'merge'} */ (value) }
-    try {
-      const file = storePath()
-      await fs.mkdir(path.dirname(file), { recursive: true })
-      await fs.writeFile(file, JSON.stringify({ version: STORE_VERSION, pullStrategy: state.pullStrategy }, null, 2), 'utf8')
-    } catch {
-      // 写入失败时本次运行仍按新策略执行。
-    }
+    await save()
     return state.pullStrategy
   }
 
-  return { getPullStrategy, setPullStrategy, storePath }
+  /**
+   * 当前外部编辑器偏好。
+   * @returns {Promise<'auto' | 'cursor' | 'code' | 'system'>} 偏好。
+   */
+  async function getEditor() {
+    const current = await load()
+    return normalizeEditor(current.editor)
+  }
+
+  /**
+   * 保存外部编辑器偏好。
+   * @param {unknown} value 偏好值。
+   * @returns {Promise<'auto' | 'cursor' | 'code' | 'system'>} 保存后的偏好。
+   */
+  async function setEditor(value) {
+    if (!EDITOR_PREFERENCES.includes(/** @type {string} */ (value))) {
+      throw new Error(`不支持的编辑器偏好：${String(value)}`)
+    }
+    await load()
+    state = { ...state, editor: /** @type {'auto' | 'cursor' | 'code' | 'system'} */ (value) }
+    await save()
+    return state.editor
+  }
+
+  /** 把当前状态写回磁盘。 */
+  async function save() {
+    try {
+      const file = storePath()
+      await fs.mkdir(path.dirname(file), { recursive: true })
+      await fs.writeFile(file, JSON.stringify({ version: STORE_VERSION, pullStrategy: state.pullStrategy, editor: state.editor }, null, 2), 'utf8')
+    } catch {
+      // 写入失败时本次运行仍按新策略执行。
+    }
+  }
+
+  return { getPullStrategy, setPullStrategy, getEditor, setEditor, storePath }
+}
+
+/**
+ * 归一化编辑器偏好。
+ * @param {unknown} value 原始值。
+ * @returns {'auto' | 'cursor' | 'code' | 'system'} 合法偏好。
+ */
+function normalizeEditor(value) {
+  return EDITOR_PREFERENCES.includes(/** @type {string} */ (value)) ? /** @type {'auto' | 'cursor' | 'code' | 'system'} */ (value) : 'auto'
 }

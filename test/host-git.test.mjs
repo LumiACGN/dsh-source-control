@@ -17,6 +17,9 @@ const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'dsc-host-'))
 process.env.DSH_PROFILE_DIR = path.join(root, 'profile')
 
 const { createGitRunner } = await import('../src/host/git.js')
+const { splitDiff } = await import('../src/host/patch.js')
+const { parseNumstat } = await import('../src/host/numstat.js')
+const { ignorePattern } = await import('../src/host/external.js')
 const { discoverRepositories, readRepositoryStatus } = await import('../src/host/repos.js')
 const { createDirectoryRegistry } = await import('../src/host/directories.js')
 const { createRepositoryScope } = await import('../src/host/scope.js')
@@ -90,14 +93,21 @@ const recordingGit = {
   exec: (cwd, args, options) => { recordedCommands.push(args); return gitRunner.exec(cwd, args, options) },
   run: (cwd, args, options) => { recordedCommands.push(args); return gitRunner.run(cwd, args, options) },
   safe: (cwd, args, options) => { recordedCommands.push(args); return gitRunner.safe(cwd, args, options) },
+  applyInput: (cwd, args, input, options) => { recordedCommands.push(args); return gitRunner.applyInput(cwd, args, input, options) },
 }
 const directories = createDirectoryRegistry(ctx, { extraDirectories: [] })
 const scope = createRepositoryScope(ctx, directories)
-/** 可变策略的偏好替身：pullOnce 每次都会重新读取。 */
-const preferenceState = { strategy: 'rebase' }
+/** 可变策略/编辑器偏好替身：pullOnce 每次都会重新读取。 */
+const preferenceState = { strategy: 'rebase', editor: 'auto' }
 const preferences = {
   getPullStrategy: async () => preferenceState.strategy,
   setPullStrategy: async (value) => { preferenceState.strategy = value; return value },
+  getEditor: async () => preferenceState.editor,
+  setEditor: async (value) => {
+    if (!['auto', 'cursor', 'code', 'system'].includes(value)) throw new Error(`不支持的编辑器偏好：${value}`)
+    preferenceState.editor = value
+    return value
+  },
 }
 const operations = createOperations({
   ctx,
@@ -508,5 +518,212 @@ await initRepository(singleRepo) // initRepository 只产生一次提交
 const undoUnavailable = await operations.undoCommit({ repo: singleRepo }).then(() => null, error => error)
 assert.equal(undoUnavailable?.code, 'undo-unavailable')
 assert.match(undoUnavailable.message, /只有一条初始提交/)
+
+// ── V4-1：增删行数（numstat / 未跟踪 / 二进制）────────────────────────────────
+{
+  const numWork = path.join(workspaceA, 'numstat-work')
+  await initRepository(numWork)
+  const base = ['alpha', 'beta', 'gamma', 'delta'].join('\n') + '\n'
+  await fsp.writeFile(path.join(numWork, 'count.txt'), base, 'utf8')
+  await git(numWork, ['add', '-A'])
+  await git(numWork, ['commit', '-q', '-m', 'feat: counts'])
+  // 改：删 1 行、加 2 行
+  await fsp.writeFile(path.join(numWork, 'count.txt'), 'alpha\ngamma\nnew-1\nnew-2\n', 'utf8')
+  // 未跟踪文本文件
+  await fsp.writeFile(path.join(numWork, 'untracked.txt'), 'u1\nu2\nu3\n', 'utf8')
+  // 未跟踪二进制文件
+  await fsp.writeFile(path.join(numWork, 'blob.bin'), Buffer.from([0x00, 0x01, 0x02, 0x0a]))
+  const overview = await operations.status({ scope: 'all' })
+  const repo = overview.repositories.find(item => item.path === numWork)
+  const changedEntry = repo.changes.find(item => item.path === 'count.txt')
+  assert.equal(changedEntry.additions, 2)
+  assert.equal(changedEntry.deletions, 2)
+  const untrackedEntry = repo.changes.find(item => item.path === 'untracked.txt')
+  assert.equal(untrackedEntry.additions, 3, '未跟踪文本文件应统计 +N')
+  const binaryEntry = repo.changes.find(item => item.path === 'blob.bin')
+  assert.equal(binaryEntry.binary, true, '二进制文件应标记 binary')
+  assert.equal(Number.isFinite(binaryEntry.additions), true, '二进制文件不得出现 NaN')
+
+  // 解析器单测：重命名与二进制
+  const parsed = parseNumstat('3\t1\tfoo.txt\u0000-\t-\tbin.dat\u0000')
+  assert.equal(parsed.get('foo.txt').additions, 3)
+  assert.equal(parsed.get('bin.dat').binary, true)
+}
+
+// ── V4-2：Hunk / 行级暂存、取消暂存、丢弃 ────────────────────────────────────
+{
+  const patchRepo = path.join(workspaceA, 'patch-work')
+  await initRepository(patchRepo)
+  const baseLines = Array.from({ length: 40 }, (_, index) => `line ${index + 1}`)
+  await fsp.writeFile(path.join(patchRepo, 'multi.txt'), `${baseLines.join('\n')}\n`, 'utf8')
+  await git(patchRepo, ['add', '-A'])
+  await git(patchRepo, ['commit', '-q', '-m', 'feat: base multi'])
+
+  const dirty = [...baseLines]
+  dirty[0] = 'line 1 changed'
+  dirty[29] = 'line 30 changed'
+  await fsp.writeFile(path.join(patchRepo, 'multi.txt'), `${dirty.join('\n')}\n`, 'utf8')
+
+  const diff = await operations.diff({ repo: patchRepo, path: 'multi.txt' })
+  assert.equal(diff.patchable, true, '工作区文本差异应可做 hunk 操作')
+  const hunks = splitDiff(diff.text).hunks
+  assert.ok(hunks.length >= 2, '两处相隔较远的改动应拆成两个 hunk')
+
+  // 只暂存第 1 个 hunk
+  await operations.applyPatch({
+    repo: patchRepo,
+    path: 'multi.txt',
+    action: 'stage',
+    hunkIndex: 0,
+    hunkHeader: hunks[0].header,
+  })
+  const cached1 = await git(patchRepo, ['diff', '--cached', '--', 'multi.txt'])
+  assert.match(cached1, /line 1 changed/)
+  assert.equal(cached1.includes('line 30 changed'), false, '未选中的 hunk 不应被暂存')
+
+  // 取消暂存该 hunk
+  const stagedDiff = await operations.diff({ repo: patchRepo, path: 'multi.txt', staged: true })
+  const stagedHunks = splitDiff(stagedDiff.text).hunks
+  await operations.applyPatch({
+    repo: patchRepo,
+    path: 'multi.txt',
+    action: 'unstage',
+    hunkIndex: 0,
+    hunkHeader: stagedHunks[0].header,
+  })
+  const cachedAfter = await git(patchRepo, ['diff', '--cached', '--', 'multi.txt'])
+  assert.equal(cachedAfter.trim(), '', '取消暂存后索引应恢复干净')
+
+  // 丢弃第 2 个 hunk：工作区只剩第 1 处改动
+  await operations.applyPatch({
+    repo: patchRepo,
+    path: 'multi.txt',
+    action: 'discard',
+    hunkIndex: 1,
+    hunkHeader: hunks[1].header,
+  })
+  const worktree = await fsp.readFile(path.join(patchRepo, 'multi.txt'), 'utf8')
+  assert.match(worktree, /line 1 changed/)
+  assert.equal(worktree.includes('line 30 changed'), false, '丢弃 hunk 后该处改动应回退')
+
+  // 行级：同一 hunk 内三行新增，只暂存其中两行
+  await git(patchRepo, ['checkout', '--', 'multi.txt'])
+  const lineBase = ['keep-1', 'keep-2', 'keep-3', 'keep-4'].join('\n') + '\n'
+  await fsp.writeFile(path.join(patchRepo, 'lines.txt'), lineBase, 'utf8')
+  await git(patchRepo, ['add', '-A'])
+  await git(patchRepo, ['commit', '-q', '-m', 'feat: base lines'])
+  await fsp.writeFile(path.join(patchRepo, 'lines.txt'), `${['keep-1', 'add-A', 'add-B', 'add-C', 'keep-2', 'keep-3', 'keep-4'].join('\n')}\n`, 'utf8')
+  const lineDiff = await operations.diff({ repo: patchRepo, path: 'lines.txt' })
+  const lineHunks = splitDiff(lineDiff.text).hunks
+  const addIndices = lineHunks[0].lines
+    .map((line, index) => (line.startsWith('+') ? index : -1))
+    .filter(index => index >= 0)
+  assert.equal(addIndices.length, 3)
+  await operations.applyPatch({
+    repo: patchRepo,
+    path: 'lines.txt',
+    action: 'stage',
+    hunkIndex: 0,
+    hunkHeader: lineHunks[0].header,
+    lines: [addIndices[0], addIndices[1]],
+  })
+  const stagedLines = await git(patchRepo, ['diff', '--cached', '--', 'lines.txt'])
+  assert.match(stagedLines, /add-A/)
+  assert.match(stagedLines, /add-B/)
+  assert.equal(stagedLines.includes('add-C'), false, '未选中的新增行不应暂存')
+
+  // 行级取消暂存：把 add-B 退回未暂存
+  const stagedLineDiff = await operations.diff({ repo: patchRepo, path: 'lines.txt', staged: true })
+  const stagedLineHunks = splitDiff(stagedLineDiff.text).hunks
+  const stagedAdds = stagedLineHunks[0].lines
+    .map((line, index) => (line.startsWith('+') ? index : -1))
+    .filter(index => index >= 0)
+  await operations.applyPatch({
+    repo: patchRepo,
+    path: 'lines.txt',
+    action: 'unstage',
+    hunkIndex: 0,
+    hunkHeader: stagedLineHunks[0].header,
+    lines: [stagedAdds[1]],
+  })
+  const cachedLines = await git(patchRepo, ['diff', '--cached', '--', 'lines.txt'])
+  const unstagedLines = await git(patchRepo, ['diff', '--', 'lines.txt'])
+  assert.match(cachedLines, /add-A/)
+  assert.equal(cachedLines.includes('add-B'), false, '选中的行应退回未暂存')
+  assert.match(unstagedLines, /add-B/)
+
+  // 过期 hunk 头与不可操作文件
+  const stale = await operations.applyPatch({
+    repo: patchRepo,
+    path: 'lines.txt',
+    action: 'stage',
+    hunkIndex: 0,
+    hunkHeader: '@@ -1,4 +1,5 @@',
+  }).then(() => null, error => error)
+  assert.equal(stale?.code, 'patch-stale')
+  await fsp.writeFile(path.join(patchRepo, 'fresh.txt'), 'x\n', 'utf8')
+  const unavailable = await operations.applyPatch({
+    repo: patchRepo,
+    path: 'fresh.txt',
+    action: 'stage',
+    hunkIndex: 0,
+  }).then(() => null, error => error)
+  assert.equal(unavailable?.code, 'patch-unavailable')
+}
+
+// ── V4-3：.gitignore 写入与规则生成 ─────────────────────────────────────────
+{
+  const ignoreRepo = path.join(workspaceA, 'ignore-work')
+  await initRepository(ignoreRepo)
+  await git(ignoreRepo, ['config', 'core.autocrlf', 'false'])
+  // 保留 CRLF 的既有 .gitignore
+  await fsp.writeFile(path.join(ignoreRepo, '.gitignore'), 'vendor/\r\n', 'utf8')
+  await fsp.writeFile(path.join(ignoreRepo, 'debug.log'), 'x\n', 'utf8')
+  await fsp.writeFile(path.join(ignoreRepo, 'temp.tmp'), 'x\n', 'utf8')
+
+  const first = await operations.addToGitignore({ repo: ignoreRepo, path: 'debug.log', mode: 'file' })
+  assert.equal(first.added, true)
+  assert.equal(first.pattern, 'debug.log')
+  const raw = await fsp.readFile(path.join(ignoreRepo, '.gitignore'), 'utf8')
+  assert.equal(raw, 'vendor/\r\ndebug.log\r\n', '应保留原有 CRLF 换行风格')
+
+  const again = await operations.addToGitignore({ repo: ignoreRepo, path: 'debug.log', mode: 'file' })
+  assert.equal(again.alreadyExists, true, '重复规则不应重复写入')
+
+  const byExtension = await operations.addToGitignore({ repo: ignoreRepo, path: 'temp.tmp', mode: 'extension' })
+  assert.equal(byExtension.pattern, '*.tmp')
+  const withExtension = await fsp.readFile(path.join(ignoreRepo, '.gitignore'), 'utf8')
+  assert.match(withExtension, /\*\.tmp\r\n$/)
+
+  // 已跟踪文件要给出 tracked 标记（前端据此提示需先 git rm --cached）
+  const tracked = await operations.addToGitignore({ repo: ignoreRepo, path: 'README.md', mode: 'file' })
+  assert.equal(tracked.tracked, true, '已跟踪文件应标记 tracked')
+
+  assert.equal(ignorePattern('src/a/b.ts', 'extension'), '*.ts')
+  assert.throws(() => ignorePattern('Makefile', 'extension'), /没有扩展名/)
+}
+
+// ── V4-4：编辑器偏好与探测 ───────────────────────────────────────────────────
+{
+  assert.equal(await preferences.getEditor(), 'auto')
+  const saved = await operations.setEditor({ editor: 'code' })
+  assert.equal(saved.editor, 'code')
+  await assert.rejects(() => operations.setEditor({ editor: 'vim' }), /不支持的编辑器/)
+  await operations.setEditor({ editor: 'auto' })
+
+  const boot = await operations.bootstrap()
+  assert.equal(boot.editor, 'auto')
+  assert.equal(typeof boot.editors, 'object')
+  assert.ok('cursor' in boot.editors && 'code' in boot.editors)
+
+  // 真实偏好存储：编辑器偏好落盘并可读回
+  const { createPreferences } = await import('../src/host/preferences.js')
+  const store = createPreferences({ pullStrategy: 'rebase' })
+  assert.equal(await store.getEditor(), 'auto')
+  assert.equal(await store.setEditor('cursor'), 'cursor')
+  assert.equal(await createPreferences({ pullStrategy: 'rebase' }).getEditor(), 'cursor')
+  await store.setEditor('auto')
+  await assert.rejects(() => store.setEditor('vim'), /不支持的编辑器偏好/)
+}
 
 console.log('host-git.test.mjs 通过（临时目录 %s）', root)

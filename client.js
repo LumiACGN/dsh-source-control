@@ -130,6 +130,38 @@ window.__ModuleLoader__.load({
         undoMessagePushed: 'git reset --soft HEAD~1 withdraws the latest commit and keeps every change staged — no code is lost.\n\nWarning: this repository has no unpushed commit (ahead = 0), so the commit may already be on the remote. Avoid force-pushing a shared branch after undoing.',
         undoConfirm: 'Undo commit',
         undoDone: 'Last commit withdrawn (changes staged)',
+        lineCounts: '{additions} added, {deletions} removed',
+        copyRelativePath: 'Copy relative path',
+        copyAbsolutePath: 'Copy absolute path',
+        revealInFolder: 'Reveal in file manager',
+        openInEditor: 'Open in external editor',
+        addToGitignore: 'Add to .gitignore',
+        pathCopied: 'Path copied',
+        revealFailed: 'Could not open the file manager',
+        editorOpened: 'Opened with {editor}',
+        editorAuto: 'Automatic (Cursor or VS Code first)',
+        editorSystem: 'System default',
+        editorCursor: 'Cursor',
+        editorCode: 'VS Code',
+        externalTools: 'External tools',
+        editorPreference: 'Editor preference',
+        editorsDetected: 'Detected: {list}',
+        editorsNone: 'Cursor / VS Code not found; the system default app is used',
+        ignoreTitle: 'Add to .gitignore',
+        ignoreFile: 'Ignore this file ({path})',
+        ignoreExtension: 'Ignore this extension ({pattern})',
+        ignoreTrackedWarning: '.gitignore only affects untracked files; a tracked file must be removed from the index first (git rm --cached).',
+        ignoreAdded: 'Added to .gitignore: {pattern}',
+        ignoreExists: 'That rule already exists in .gitignore',
+        hunkStage: 'Stage this hunk',
+        hunkUnstage: 'Unstage this hunk',
+        hunkDiscard: 'Discard this hunk',
+        hunkDiscardTitle: 'Discard this hunk?',
+        hunkDiscardMessage: 'The working-tree change in this hunk is reverted and cannot be restored.',
+        stageSelected: 'Stage {count} line(s)',
+        unstageSelected: 'Unstage {count} line(s)',
+        clearSelection: 'Clear selection',
+        lineHint: 'Click a line number to select lines; hold Shift to extend',
         readonly: 'Read-only',
         justNow: 'just now',
         minutesAgo: '{count} min ago',
@@ -279,6 +311,38 @@ window.__ModuleLoader__.load({
         undoMessagePushed: '将执行 git reset --soft HEAD~1：撤回最近一次提交记录，改动完整保留在暂存区，不会丢失代码。\n\n注意：该仓库当前没有待推送提交（ahead = 0），这条提交可能已推送到远程；撤销后请不要随意强推共享分支。',
         undoConfirm: '撤销提交',
         undoDone: '已撤销上次提交（改动保留在暂存区）',
+        lineCounts: '{additions} 行新增，{deletions} 行删除',
+        copyRelativePath: '复制相对路径',
+        copyAbsolutePath: '复制绝对路径',
+        revealInFolder: '在资源管理器中定位',
+        openInEditor: '用外部编辑器打开',
+        addToGitignore: '加入 .gitignore',
+        pathCopied: '已复制路径',
+        revealFailed: '无法打开文件管理器',
+        editorOpened: '已用 {editor} 打开',
+        editorAuto: '自动（优先 Cursor / VS Code）',
+        editorSystem: '系统默认',
+        editorCursor: 'Cursor',
+        editorCode: 'VS Code',
+        externalTools: '外部工具',
+        editorPreference: '编辑器偏好',
+        editorsDetected: '已检测：{list}',
+        editorsNone: '未检测到 Cursor / VS Code，将使用系统默认程序',
+        ignoreTitle: '加入 .gitignore',
+        ignoreFile: '忽略此文件（{path}）',
+        ignoreExtension: '忽略该扩展名（{pattern}）',
+        ignoreTrackedWarning: '.gitignore 仅对未跟踪文件生效，已跟踪文件需先移除跟踪（如 git rm --cached）。',
+        ignoreAdded: '已写入 .gitignore：{pattern}',
+        ignoreExists: '该规则已存在于 .gitignore',
+        hunkStage: '暂存此块',
+        hunkUnstage: '取消暂存此块',
+        hunkDiscard: '丢弃此块',
+        hunkDiscardTitle: '确认丢弃此块改动？',
+        hunkDiscardMessage: '将撤销该代码块在工作区的改动，且无法恢复。',
+        stageSelected: '暂存选中行（{count}）',
+        unstageSelected: '取消暂存选中行（{count}）',
+        clearSelection: '清空选择',
+        lineHint: '点击行号选择行，按住 Shift 连选',
         readonly: '只读',
         justNow: '刚刚',
         minutesAgo: '{count} 分钟前',
@@ -632,6 +696,149 @@ window.__ModuleLoader__.load({
         h('circle', { key: 'c', cx: 11.4, cy: 8, r: 1.4 }),
         h('path', { key: 'd', d: 'M4.6 4.9v6.2M6 8h3.9' }),
       ]),
+      settings: size => svgIcon(size, [
+        h('circle', { key: 'a', cx: 8, cy: 8, r: 2.2 }),
+        h('path', { key: 'b', d: 'M8 2v1.6M8 12.4V14M2 8h1.6M12.4 8H14M3.8 3.8l1.1 1.1M11.1 11.1l1.1 1.1M12.2 3.8l-1.1 1.1M4.9 11.1L3.8 12.2' }),
+      ]),
+    }
+
+    /** 文件类型图标的配色（静态色，浅色/深色主题下都清晰）。 */
+    const FILE_COLORS = {
+      php: '#8892bf',
+      js: '#d9b23c',
+      ts: '#4a8ef0',
+      component: '#41b883',
+      markup: '#e06c3c',
+      style: '#4a8ef0',
+      python: '#3f7fbf',
+      go: '#39b6d6',
+      java: '#d0743c',
+      sql: '#d1a54a',
+      shell: '#6aa84f',
+      data: '#d9b23c',
+      yaml: '#cf6679',
+      config: '#8a8f98',
+      doc: '#6f9fd8',
+      image: '#5bbf7a',
+      git: '#e06c3c',
+      docker: '#3f8fe0',
+      lock: '#8a8f98',
+      archive: '#b0894a',
+      default: '#9aa4ae',
+    }
+
+    /** 图标字形：统一 16×16 视图框、只描边不填充，便于任何主题下复用。 */
+    const FILE_GLYPHS = {
+      code: size => svgIcon(size, [
+        h('path', { key: 'a', d: 'M5.4 4.6L2.4 8l3 3.4' }),
+        h('path', { key: 'b', d: 'M10.6 4.6L13.6 8l-3 3.4' }),
+      ]),
+      component: size => svgIcon(size, [
+        h('path', { key: 'a', d: 'M5 4.6L2.4 8 5 11.4' }),
+        h('path', { key: 'b', d: 'M11 4.6L13.6 8 11 11.4' }),
+        h('circle', { key: 'c', cx: 8, cy: 8, r: 1.1 }),
+      ]),
+      markup: size => svgIcon(size, [
+        h('path', { key: 'a', d: 'M4.6 4.8L2.2 8l2.4 3.2' }),
+        h('path', { key: 'b', d: 'M11.4 4.8L13.8 8l-2.4 3.2' }),
+        h('path', { key: 'c', d: 'M9.2 3.4L6.8 12.6' }),
+      ]),
+      style: size => svgIcon(size, [
+        h('path', { key: 'a', d: 'M8 2.4l3.4 5.1a4 4 0 1 1-6.8 0z' }),
+      ]),
+      data: size => svgIcon(size, [
+        h('path', { key: 'a', d: 'M6 3.2c-1.6 0-2 .9-2 2.1v1.1c0 1-.5 1.6-1.4 1.6.9 0 1.4.6 1.4 1.6v1.1c0 1.2.4 2.1 2 2.1' }),
+        h('path', { key: 'b', d: 'M10 3.2c1.6 0 2 .9 2 2.1v1.1c0 1 .5 1.6 1.4 1.6-.9 0-1.4.6-1.4 1.6v1.1c0 1.2-.4 2.1-2 2.1' }),
+      ]),
+      doc: size => svgIcon(size, [
+        h('path', { key: 'a', d: 'M4 2.4h5.2L12 5.2v8.4H4z' }),
+        h('path', { key: 'b', d: 'M9 2.6v3h3' }),
+        h('path', { key: 'c', d: 'M6 8.4h4M6 10.6h3' }),
+      ]),
+      image: size => svgIcon(size, [
+        h('rect', { key: 'a', x: 2.4, y: 3.4, width: 11.2, height: 9.2, rx: 1.4 }),
+        h('circle', { key: 'b', cx: 5.8, cy: 6.4, r: 0.9 }),
+        h('path', { key: 'c', d: 'M3.4 11.2l3-3 2.2 2.2 1.8-1.6 2.4 2.4' }),
+      ]),
+      git: size => svgIcon(size, [
+        h('circle', { key: 'a', cx: 4.8, cy: 4, r: 1.3 }),
+        h('circle', { key: 'b', cx: 4.8, cy: 12, r: 1.3 }),
+        h('circle', { key: 'c', cx: 11.2, cy: 6, r: 1.3 }),
+        h('path', { key: 'd', d: 'M4.8 5.3v5.4M11.2 7.3c0 1.9-1.5 2.9-3.2 3.6' }),
+      ]),
+      docker: size => svgIcon(size, [
+        h('rect', { key: 'a', x: 2.6, y: 7, width: 10.8, height: 4.6, rx: 1 }),
+        h('path', { key: 'b', d: 'M5.4 7V4.4h2.4V7M8.6 7V4.4h2.4V7' }),
+        h('path', { key: 'c', d: 'M13.4 8.2c.8 0 1.4.6 1.4 1.4' }),
+      ]),
+      lock: size => svgIcon(size, [
+        h('rect', { key: 'a', x: 3.6, y: 7.2, width: 8.8, height: 6.2, rx: 1.2 }),
+        h('path', { key: 'b', d: 'M5.6 7.2V5.4a2.4 2.4 0 0 1 4.8 0v1.8' }),
+      ]),
+      package: size => svgIcon(size, [
+        h('path', { key: 'a', d: 'M8 2.4l5.2 2.8v5.6L8 13.6 2.8 10.8V5.2z' }),
+        h('path', { key: 'b', d: 'M2.8 5.2L8 8l5.2-2.8M8 8v5.6' }),
+      ]),
+      file: size => svgIcon(size, [
+        h('path', { key: 'a', d: 'M4 2.4h5.2L12 5.2v8.4H4z' }),
+        h('path', { key: 'b', d: 'M9 2.6v3h3' }),
+      ]),
+    }
+
+    /**
+     * 文件名 → 图标种类（先按完整文件名，再按扩展名，大小写不敏感）。
+     * @param {string} fileName 文件名或路径。
+     * @returns {string} 图标种类。
+     */
+    function fileIconKind(fileName) {
+      const base = String(fileName ?? '').split('/').pop().toLowerCase()
+      if (base === 'package.json' || base === 'composer.json') return 'package'
+      if (base === 'pnpm-lock.yaml' || base === 'package-lock.json' || base === 'yarn.lock') return 'lock'
+      if (base === '.gitignore' || base === '.gitattributes') return 'git'
+      if (base === 'dockerfile' || base.startsWith('dockerfile.')) return 'docker'
+      const dot = base.lastIndexOf('.')
+      const extension = dot <= 0 ? '' : base.slice(dot + 1)
+      switch (extension) {
+        case 'php': return 'php'
+        case 'js': case 'mjs': case 'cjs': return 'js'
+        case 'jsx': return 'component'
+        case 'ts': case 'mts': case 'cts': return 'ts'
+        case 'tsx': return 'component'
+        case 'vue': case 'svelte': return 'component'
+        case 'html': case 'htm': return 'markup'
+        case 'css': case 'scss': case 'sass': case 'less': return 'style'
+        case 'py': return 'python'
+        case 'go': return 'go'
+        case 'java': case 'kt': return 'java'
+        case 'sql': return 'sql'
+        case 'sh': case 'bash': case 'zsh': case 'ps1': case 'bat': case 'cmd': return 'shell'
+        case 'json': case 'jsonc': return 'data'
+        case 'yml': case 'yaml': return 'yaml'
+        case 'toml': case 'ini': case 'env': case 'conf': case 'properties': return 'config'
+        case 'xml': case 'plist': return 'markup'
+        case 'md': case 'markdown': case 'mdx': case 'txt': return 'doc'
+        case 'svg': case 'png': case 'jpg': case 'jpeg': case 'webp': case 'gif': case 'ico': case 'avif': return 'image'
+        case 'zip': case 'gz': case 'tar': case 'tgz': case '7z': case 'rar': return 'archive'
+        case 'lock': return 'lock'
+        default: return 'file'
+      }
+    }
+
+    /**
+     * 文件类型图标（内置内联 SVG，零网络依赖）。
+     * @param {{ name: string, size?: number }} props 属性。
+     * @returns {object} 元素。
+     */
+    function FileIcon({ name, size }) {
+      const kind = fileIconKind(name)
+      const glyph = FILE_GLYPHS[{ php: 'code', js: 'code', ts: 'code', python: 'code', go: 'code', java: 'code', sql: 'code', shell: 'code' }[kind] ?? kind]
+        ?? FILE_GLYPHS.file
+      const color = FILE_COLORS[kind] ?? FILE_COLORS.default
+      return h('span', {
+        className: 'dsc-ficon',
+        style: { color, width: `${size ?? 14}px`, height: `${size ?? 14}px` },
+        'aria-hidden': true,
+      }, glyph(size ?? 14))
     }
 
     // -------------------------------------------------------------- 控制器
@@ -668,9 +875,16 @@ window.__ModuleLoader__.load({
         menu: null,
         selection: null,
         diff: null,
+        diffSelection: null,
+        contextMenu: null,
+        ignoreDialog: null,
+        settingsDialog: false,
+        editor: 'auto',
+        editors: {},
         overviewRepo: null,
         history: null,
-        historyHideMerges: readPreference(PREF_HIDE_MERGES) !== '0',
+        // 默认展示全部提交（含 Merge）；显式存过 '1' 的用户保持隐藏。
+        historyHideMerges: readPreference(PREF_HIDE_MERGES) === '1',
         pullStrategy: 'rebase',
         confirm: null,
         branches: null,
@@ -753,6 +967,8 @@ window.__ModuleLoader__.load({
             scopes: Array.isArray(data?.scopes) ? data.scopes : [],
             scope: typeof data?.defaultScope === 'string' ? data.defaultScope : 'all',
             pullStrategy: data?.pullStrategy === 'merge' ? 'merge' : 'rebase',
+            editor: typeof data?.editor === 'string' ? data.editor : 'auto',
+            editors: data?.editors !== null && typeof data?.editors === 'object' ? data.editors : {},
             hasModel: data?.hasModel === true,
             pollMs: typeof data?.limits?.pollIntervalMs === 'number' ? data.limits.pollIntervalMs : 20_000,
             storePath: typeof data?.store === 'string' ? data.store : '',
@@ -1642,6 +1858,226 @@ window.__ModuleLoader__.load({
       }
 
       /**
+       * 把仓库内相对路径拼成系统绝对路径。
+       * @param {string} repoPath 仓库绝对路径。
+       * @param {string} relativePath 相对路径（正斜杠）。
+       * @returns {string} 绝对路径。
+       */
+      function absolutePathOf(repoPath, relativePath) {
+        const separator = repoPath.includes('\\') ? '\\' : '/'
+        return `${repoPath.replace(/[\\/]+$/, '')}${separator}${relativePath.split('/').join(separator)}`
+      }
+
+      /**
+       * 复制相对或绝对路径。
+       * @param {object} repo 仓库。
+       * @param {string} relativePath 相对路径。
+       * @param {boolean} absolute 是否复制绝对路径。
+       */
+      async function copyPath(repo, relativePath, absolute) {
+        const text = absolute === true ? absolutePathOf(repo.path, relativePath) : relativePath
+        const ok = await copyToClipboard(text)
+        toast(ok ? 'success' : 'error', ok ? runtime.t('pathCopied') : text)
+      }
+
+      /**
+       * 在系统文件管理器中定位文件。
+       * @param {object} repo 仓库。
+       * @param {string} relativePath 相对路径。
+       */
+      async function revealFile(repo, relativePath) {
+        try {
+          const result = await call('revealFile', { repo: repo.path, path: relativePath })
+          if (result?.ok !== true) toast('error', runtime.t('revealFailed'))
+        } catch (error) {
+          toast('error', error instanceof Error ? error.message : String(error))
+        }
+      }
+
+      /**
+       * 用外部编辑器打开文件。
+       * @param {object} repo 仓库。
+       * @param {string} relativePath 相对路径。
+       */
+      async function openInEditor(repo, relativePath) {
+        try {
+          const result = await call('openFileInEditor', { repo: repo.path, path: relativePath })
+          const names = {
+            cursor: runtime.t('editorCursor'),
+            code: runtime.t('editorCode'),
+            system: runtime.t('editorSystem'),
+          }
+          toast('success', runtime.t('editorOpened', { editor: names[result?.used] ?? runtime.t('editorSystem') }))
+        } catch (error) {
+          toast('error', error instanceof Error ? error.message : String(error))
+        }
+      }
+
+      /**
+       * 打开文件行右键菜单。
+       * @param {object} repo 仓库。
+       * @param {{ path: string, status: string }} entry 文件条目。
+       * @param {{ x: number, y: number }} position 位置。
+       */
+      function openContextMenu(repo, entry, position) {
+        store.setState({
+          contextMenu: { repoPath: repo.path, path: entry.path, status: entry.status, x: position.x, y: position.y },
+          menu: null,
+        })
+      }
+
+      /** 关闭右键菜单。 */
+      function closeContextMenu() {
+        if (store.getState().contextMenu !== null) store.setState({ contextMenu: null })
+      }
+
+      /**
+       * 打开「加入 .gitignore」确认框。
+       * @param {object} repo 仓库。
+       * @param {{ path: string, status: string }} entry 文件条目。
+       */
+      function openIgnoreDialog(repo, entry) {
+        const dot = entry.path.lastIndexOf('.')
+        const slash = entry.path.lastIndexOf('/')
+        store.setState({
+          ignoreDialog: { repoPath: repo.path, path: entry.path, status: entry.status, canExtension: dot > slash + 1 },
+          contextMenu: null,
+        })
+      }
+
+      /** 关闭忽略确认框。 */
+      function closeIgnoreDialog() {
+        store.setState({ ignoreDialog: null })
+      }
+
+      /**
+       * 写入 .gitignore 规则。
+       * @param {'file' | 'extension'} mode 忽略方式。
+       */
+      async function confirmIgnore(mode) {
+        const dialog = store.getState().ignoreDialog
+        if (dialog === null) return
+        try {
+          const result = await call('addToGitignore', { repo: dialog.repoPath, path: dialog.path, mode })
+          store.setState({ ignoreDialog: null })
+          toast(
+            result?.alreadyExists === true ? 'info' : 'success',
+            result?.alreadyExists === true ? runtime.t('ignoreExists') : runtime.t('ignoreAdded', { pattern: result?.pattern ?? '' }),
+          )
+          if (result?.tracked === true) toast('error', runtime.t('ignoreTrackedWarning'))
+          await refresh()
+        } catch (error) {
+          toast('error', error instanceof Error ? error.message : String(error))
+        }
+      }
+
+      /** 打开外部工具设置。 */
+      function openSettings() {
+        store.setState({ settingsDialog: true, menu: null })
+      }
+
+      /** 关闭外部工具设置。 */
+      function closeSettings() {
+        store.setState({ settingsDialog: false })
+      }
+
+      /**
+       * 保存编辑器偏好。
+       * @param {string} value 偏好值。
+       */
+      async function setEditor(value) {
+        try {
+          const result = await call('setEditor', { editor: value })
+          store.setState({ editor: typeof result?.editor === 'string' ? result.editor : value })
+        } catch (error) {
+          toast('error', error instanceof Error ? error.message : String(error))
+        }
+      }
+
+      /**
+       * 对某个 hunk 执行暂存 / 取消暂存 / 丢弃。
+       * @param {object} repo 仓库。
+       * @param {object} diff 当前 diff。
+       * @param {{ index: number, header: string }} hunk 代码块。
+       * @param {'stage' | 'unstage' | 'discard'} action 动作。
+       */
+      async function applyHunk(repo, diff, hunk, action) {
+        const perform = () => run(repo.path, `patch-${action}`, () => call('applyPatch', {
+          repo: repo.path,
+          path: diff.path,
+          staged: diff.staged === true,
+          hunkIndex: hunk.index,
+          hunkHeader: hunk.header,
+          action,
+        }))
+        if (action !== 'discard') {
+          await perform()
+          return
+        }
+        store.setState({
+          confirm: {
+            title: runtime.t('hunkDiscardTitle'),
+            message: runtime.t('hunkDiscardMessage'),
+            confirmLabel: runtime.t('hunkDiscard'),
+            tone: 'danger',
+            action: perform,
+          },
+        })
+      }
+
+      /**
+       * 对选中行执行暂存 / 取消暂存。
+       * @param {object} repo 仓库。
+       * @param {object} diff 当前 diff。
+       * @param {{ index: number, header: string }} hunk 代码块。
+       * @param {'stage' | 'unstage'} action 动作。
+       */
+      async function applySelectedLines(repo, diff, hunk, action) {
+        const selection = store.getState().diffSelection
+        if (selection === null || selection.hunkIndex !== hunk.index || selection.lines.length === 0) return
+        await run(repo.path, `patch-${action}-lines`, () => call('applyPatch', {
+          repo: repo.path,
+          path: diff.path,
+          staged: diff.staged === true,
+          hunkIndex: hunk.index,
+          hunkHeader: hunk.header,
+          action,
+          lines: selection.lines,
+        }))
+        store.setState({ diffSelection: null })
+      }
+
+      /**
+       * 切换某一行是否选中（按住 Shift 连选）。
+       * @param {number} hunkIndex 代码块序号。
+       * @param {number} hunkLineIndex hunk 内行号。
+       * @param {{ shift?: boolean }} [options] 选项。
+       */
+      function selectLine(hunkIndex, hunkLineIndex, options = {}) {
+        store.setState(state => {
+          const current = state.diffSelection
+          const sameHunk = current !== null && current.hunkIndex === hunkIndex
+          if (options.shift === true && sameHunk && current.anchor !== null && current.anchor !== undefined) {
+            const start = Math.min(current.anchor, hunkLineIndex)
+            const end = Math.max(current.anchor, hunkLineIndex)
+            const lines = []
+            for (let index = start; index <= end; index += 1) lines.push(index)
+            return { diffSelection: { hunkIndex, lines, anchor: current.anchor } }
+          }
+          const base = sameHunk ? current.lines : []
+          const lines = base.includes(hunkLineIndex)
+            ? base.filter(value => value !== hunkLineIndex)
+            : [...base, hunkLineIndex].sort((left, right) => left - right)
+          return { diffSelection: { hunkIndex, lines, anchor: hunkLineIndex } }
+        })
+      }
+
+      /** 清空行选择。 */
+      function clearLineSelection() {
+        store.setState({ diffSelection: null })
+      }
+
+      /**
        * 撤销上次提交（二次确认后 `git reset --soft HEAD~1`）。
        * @param {object} repo 仓库。
        */
@@ -1677,6 +2113,7 @@ window.__ModuleLoader__.load({
           overviewRepo: repoPath,
           history: null,
           selection: { kind: 'file', repoPath, path: filePath, staged },
+          diffSelection: null,
           diff: { loading: true, repoPath, repoName: repo.name, path: filePath, staged, text: '', error: null, added: 0, removed: 0, isUntracked: false, truncated: false },
         })
         try {
@@ -1690,6 +2127,7 @@ window.__ModuleLoader__.load({
               removed: data?.removed ?? 0,
               isUntracked: data?.isUntracked === true,
               truncated: data?.truncated === true,
+              patchable: data?.patchable === true,
             },
           }))
         } catch (error) {
@@ -1768,6 +2206,21 @@ window.__ModuleLoader__.load({
         selectCommit,
         openCommitFile,
         copyHash,
+        copyPath,
+        revealFile,
+        openInEditor,
+        openContextMenu,
+        closeContextMenu,
+        openIgnoreDialog,
+        closeIgnoreDialog,
+        confirmIgnore,
+        openSettings,
+        closeSettings,
+        setEditor,
+        applyHunk,
+        applySelectedLines,
+        selectLine,
+        clearLineSelection,
         undoCommit,
         openDiff,
         clearSelection,
@@ -1836,32 +2289,42 @@ window.__ModuleLoader__.load({
       const rows = []
       let oldLine = 0
       let newLine = 0
-      for (const raw of String(text).split('\n')) {
+      let hunkIndex = -1
+      let hunkLineIndex = -1
+      const lines = String(text).split('\n')
+      // 末尾的空串只是最后一行的换行符，跳过它才能与宿主端 splitDiff 的行号对齐。
+      if (lines.length > 0 && lines[lines.length - 1] === '') lines.pop()
+      for (const raw of lines) {
         const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(raw)
         if (hunk !== null) {
           oldLine = Number(hunk[1])
           newLine = Number(hunk[2])
-          rows.push({ kind: 'hunk', text: raw })
+          hunkIndex += 1
+          hunkLineIndex = -1
+          rows.push({ kind: 'hunk', text: raw, hunkIndex, header: raw, hunkLineIndex })
           continue
         }
-        if (raw.startsWith('diff ') || raw.startsWith('index ') || raw.startsWith('--- ') || raw.startsWith('+++ ')
-          || raw.startsWith('new file') || raw.startsWith('deleted file') || raw.startsWith('similarity index')
-          || raw.startsWith('rename ') || raw.startsWith('old mode') || raw.startsWith('new mode')) {
+        if (hunkIndex < 0) {
           rows.push({ kind: 'meta', text: raw })
           continue
         }
+        hunkLineIndex += 1
+        if (raw.startsWith('\\')) {
+          rows.push({ kind: 'meta', text: raw, hunkIndex, hunkLineIndex })
+          continue
+        }
         if (raw.startsWith('+')) {
-          rows.push({ kind: 'add', text: raw.slice(1), newLine })
+          rows.push({ kind: 'add', text: raw.slice(1), newLine, hunkIndex, hunkLineIndex })
           newLine += 1
           continue
         }
         if (raw.startsWith('-')) {
-          rows.push({ kind: 'del', text: raw.slice(1), oldLine })
+          rows.push({ kind: 'del', text: raw.slice(1), oldLine, hunkIndex, hunkLineIndex })
           oldLine += 1
           continue
         }
         const content = raw.startsWith(' ') ? raw.slice(1) : raw
-        rows.push({ kind: 'ctx', text: content, oldLine, newLine })
+        rows.push({ kind: 'ctx', text: content, oldLine, newLine, hunkIndex, hunkLineIndex })
         oldLine += 1
         newLine += 1
       }
@@ -1974,6 +2437,22 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
 .dsc-st-conflict{color:var(--dsc-conflict)}
 .dsc-file-actions{display:none;align-items:center;gap:1px;margin-left:auto}
 .dsc-file:hover .dsc-file-actions{display:flex}
+.dsc-ficon{flex:none;display:inline-flex;align-items:center;justify-content:center}
+.dsc-counts{flex:none;display:inline-flex;align-items:center;gap:4px;margin-left:auto;font-family:var(--dsc-mono);font-size:10px;font-variant-numeric:tabular-nums}
+.dsc-counts+.dsc-st{margin-left:4px}
+.dsc-count-add{color:var(--dsc-ok)}
+.dsc-count-del{color:var(--dsc-danger)}
+.dsc-line-mark{flex:none;width:12px;text-align:center;font-size:9.5px;line-height:1;color:var(--dsc-info);user-select:none}
+.dsc-line-mark-active{cursor:pointer;opacity:.55}
+.dsc-line-mark-active:hover{opacity:1}
+.dsc-line-selected{background:var(--dsw-alias-bg-multi-select,rgba(59,130,246,.16))}
+.dsc-hunk-row{align-items:center;gap:10px}
+.dsc-hunk-actions{position:sticky;right:0;display:inline-flex;align-items:center;gap:4px;padding:2px 8px;background:var(--dsc-surface-2);border-left:1px solid var(--dsc-border)}
+.dsc-mini{height:18px;padding:0 6px;border:1px solid var(--dsc-border-strong);border-radius:4px;background:var(--dsc-surface);color:var(--dsc-dim);font:inherit;font-size:10px;cursor:pointer;white-space:nowrap}
+.dsc-mini:hover{background:var(--dsc-hover);color:var(--dsc-text)}
+.dsc-mini-danger{color:var(--dsc-danger);border-color:var(--dsc-danger)}
+.dsc-context-menu{position:fixed;z-index:70;min-width:208px;padding:4px;border:1px solid var(--dsc-border-strong);border-radius:8px;background:var(--dsc-surface);box-shadow:0 12px 32px rgba(0,0,0,.28)}
+.dsc-list{max-height:240px;overflow:auto;margin:6px 0}
 .dsc-stash-head{cursor:pointer}
 .dsc-stash-chevron{display:inline-flex;flex:none;color:var(--dsc-faint)}
 .dsc-stash-row{cursor:pointer;gap:7px}
@@ -2060,17 +2539,42 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
       const separator = String(file.path).lastIndexOf('/')
       const directory = separator >= 0 ? String(file.path).slice(0, separator + 1) : ''
       const name = separator >= 0 ? String(file.path).slice(separator + 1) : String(file.path)
-      return h('button', {
-        type: 'button',
+      const additions = Number(file.additions ?? 0)
+      const deletions = Number(file.deletions ?? 0)
+      const showCounts = file.binary !== true && (additions > 0 || deletions > 0)
+      const open = () => { void controller.openDiff(repo, file.path, staged) }
+      return h('div', {
+        role: 'button',
+        tabIndex: 0,
         className: `dsc-file${active ? ' dsc-file-active' : ''}`,
-        style: { paddingLeft: `${3 + depth * 12}px` },
+        style: { paddingLeft: `${2 + depth * 12}px` },
         title: file.path,
-        onClick: () => { void controller.openDiff(repo, file.path, staged) },
+        onClick: open,
+        onKeyDown: event => {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault()
+            open()
+          }
+        },
+        onContextMenu: event => {
+          event.preventDefault()
+          controller.openContextMenu(repo, file, { x: event.clientX, y: event.clientY })
+        },
       },
-        h('span', { key: 'st', className: `dsc-st ${statusClass(file.status)}` }, file.status),
+        h(FileIcon, { key: 'icon', name: file.path }),
         h('span', { key: 'name', className: 'dsc-file-name' },
           directory === '' ? null : h('span', { className: 'dsc-dir-label' }, directory),
           h('span', null, name)),
+        showCounts
+          ? h('span', {
+            key: 'counts',
+            className: 'dsc-counts',
+            title: t('lineCounts', { additions, deletions }),
+          },
+            additions > 0 ? h('span', { key: 'add', className: 'dsc-count-add' }, `${additions}+`) : null,
+            deletions > 0 ? h('span', { key: 'del', className: 'dsc-count-del' }, `${deletions}-`) : null)
+          : null,
+        h('span', { key: 'st', className: `dsc-st ${statusClass(file.status)}` }, file.status),
         h('span', { key: 'actions', className: 'dsc-file-actions' },
           staged
             ? h(IconButton, { key: 'unstage', title: t('unstage'), onClick: () => { void controller.unstage(repo.path, [file.path]) } }, Icons.minus(13))
@@ -2413,16 +2917,94 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
 
     /**
      * 渲染 unified diff 的行，文件 / 储藏 / 单次提交三种视图共用。
-     * @param {{ rows: object[] }} props 属性。
+     *
+     * `patchable` 为真（工作区或已暂存的文本差异）时，hunk 头部带整块操作按钮，
+     * 变更行的行号槽可点选行（Shift 连选）。
+     * @param {{ rows: object[], patchable?: boolean, selection?: object | null, diff?: object, repo?: object, controller?: object, t?: Function }} props 属性。
      * @returns {object[] | null} 行元素。
      */
-    function DiffRows({ rows }) {
+    function DiffRows({ rows, patchable, selection, diff, repo, controller, t }) {
       if (!Array.isArray(rows) || rows.length === 0) return null
+      const canPatch = patchable === true && diff !== undefined && diff !== null && controller !== undefined
       return rows.map((row, index) => {
-        if (row.kind === 'hunk') return h('div', { key: index, className: 'dsc-diff-row dsc-hunk-row' }, h('span', { className: 'dsc-code' }, row.text))
-        if (row.kind === 'meta') return h('div', { key: index, className: 'dsc-diff-row dsc-meta-row' }, h('span', { className: 'dsc-code' }, row.text))
+        if (row.kind === 'hunk') {
+          const hunk = { index: row.hunkIndex, header: row.header }
+          const selectedCount = selection !== null && selection !== undefined && selection.hunkIndex === row.hunkIndex
+            ? selection.lines.length
+            : 0
+          const actions = !canPatch ? null : h('span', { key: 'actions', className: 'dsc-hunk-actions' },
+            diff.staged === true
+              ? h('button', {
+                key: 'unstage',
+                type: 'button',
+                className: 'dsc-mini',
+                title: t('hunkUnstage'),
+                onClick: () => { void controller.applyHunk(repo, diff, hunk, 'unstage') },
+              }, t('hunkUnstage'))
+              : [
+                h('button', {
+                  key: 'stage',
+                  type: 'button',
+                  className: 'dsc-mini',
+                  title: t('hunkStage'),
+                  onClick: () => { void controller.applyHunk(repo, diff, hunk, 'stage') },
+                }, t('hunkStage')),
+                h('button', {
+                  key: 'discard',
+                  type: 'button',
+                  className: 'dsc-mini dsc-mini-danger',
+                  title: t('hunkDiscard'),
+                  onClick: () => { void controller.applyHunk(repo, diff, hunk, 'discard') },
+                }, t('hunkDiscard')),
+              ],
+            selectedCount > 0
+              ? [
+                h('button', {
+                  key: 'apply-lines',
+                  type: 'button',
+                  className: 'dsc-mini',
+                  title: diff.staged === true ? t('unstageSelected', { count: selectedCount }) : t('stageSelected', { count: selectedCount }),
+                  onClick: () => { void controller.applySelectedLines(repo, diff, hunk, diff.staged === true ? 'unstage' : 'stage') },
+                }, diff.staged === true ? t('unstageSelected', { count: selectedCount }) : t('stageSelected', { count: selectedCount })),
+                h('button', {
+                  key: 'clear',
+                  type: 'button',
+                  className: 'dsc-mini',
+                  title: t('clearSelection'),
+                  onClick: () => controller.clearLineSelection(),
+                }, t('clearSelection')),
+              ]
+              : null)
+          return h('div', { key: index, className: 'dsc-diff-row dsc-hunk-row' },
+            h('span', { className: 'dsc-code' }, row.text),
+            actions)
+        }
+        if (row.kind === 'meta') {
+          return h('div', { key: index, className: 'dsc-diff-row dsc-meta-row' },
+            h('span', { className: 'dsc-line-mark' }),
+            h('span', { className: 'dsc-code' }, row.text))
+        }
         const tone = row.kind === 'add' ? 'dsc-add' : (row.kind === 'del' ? 'dsc-del' : '')
-        return h('div', { key: index, className: `dsc-diff-row ${tone}` },
+        const selectable = canPatch && (row.kind === 'add' || row.kind === 'del')
+        const selected = selectable && selection !== null && selection !== undefined
+          && selection.hunkIndex === row.hunkIndex && selection.lines.includes(row.hunkLineIndex)
+        const toggle = event => {
+          if (!selectable) return
+          controller.selectLine(row.hunkIndex, row.hunkLineIndex, { shift: event.shiftKey === true })
+        }
+        return h('div', {
+          key: index,
+          className: `dsc-diff-row ${tone}${selected ? ' dsc-line-selected' : ''}`,
+          onClick: selectable ? toggle : undefined,
+        },
+          selectable
+            ? h('span', {
+              className: 'dsc-line-mark dsc-line-mark-active',
+              role: 'checkbox',
+              'aria-checked': selected,
+              title: t('lineHint'),
+            }, selected ? '✓' : '')
+            : h('span', { className: 'dsc-line-mark' }),
           h('span', { className: 'dsc-ln' }, row.oldLine === undefined ? '' : String(row.oldLine)),
           h('span', { className: 'dsc-ln' }, row.newLine === undefined ? '' : String(row.newLine)),
           h('span', { className: 'dsc-code' }, row.text === '' ? ' ' : row.text))
@@ -2434,9 +3016,17 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
      * @param {{ diff: object, controller: object, t: Function, repo: object | undefined }} props 属性。
      * @returns {object} 元素。
      */
-    function DiffPane({ diff, controller, t, repo }) {
+    function DiffPane({ diff, controller, t, repo, selection }) {
       const rows = React.useMemo(() => (diff.loading === true ? [] : parseDiffRows(diff.text ?? '')), [diff.loading, diff.text])
       const isStash = diff.kind === 'stash'
+      const canPatch = isStash !== true && diff.patchable === true && repo !== undefined
+      const activeSelection = selection ?? null
+      const selectionHunk = canPatch && activeSelection !== null && activeSelection.lines.length > 0
+        ? (() => {
+          const row = rows.find(item => item.kind === 'hunk' && item.hunkIndex === activeSelection.hunkIndex)
+          return row === undefined ? null : { index: row.hunkIndex, header: row.header }
+        })()
+        : null
       const stashTarget = isStash ? { index: diff.index, ref: diff.ref } : null
       const actions = isStash
         ? [
@@ -2469,6 +3059,7 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
 
       return h(React.Fragment, null,
         h('div', { key: 'head', className: 'dsc-right-head' },
+          isStash ? null : h(FileIcon, { key: 'icon', name: diff.path, size: 13 }),
           h('span', { className: 'dsc-path', title: `${title}${subtitle}` }, `${title}${subtitle}`),
           isStash
             ? h('span', { className: 'dsc-pill' }, t('stashPill'))
@@ -2476,13 +3067,43 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
           h('span', { className: 'dsc-pill', style: { color: 'var(--dsc-ok)' } }, `+${diff.added}`),
           h('span', { className: 'dsc-pill', style: { color: 'var(--dsc-danger)' } }, `-${diff.removed}`),
           diff.truncated ? h('span', { className: 'dsc-pill' }, t('truncated')) : null,
+          selectionHunk === null ? null : h('span', { key: 'line-actions', className: 'dsc-hunk-actions' },
+            h('button', {
+              key: 'apply',
+              type: 'button',
+              className: 'dsc-mini',
+              title: diff.staged === true
+                ? t('unstageSelected', { count: activeSelection.lines.length })
+                : t('stageSelected', { count: activeSelection.lines.length }),
+              onClick: () => {
+                void controller.applySelectedLines(repo, diff, selectionHunk, diff.staged === true ? 'unstage' : 'stage')
+              },
+            }, diff.staged === true
+              ? t('unstageSelected', { count: activeSelection.lines.length })
+              : t('stageSelected', { count: activeSelection.lines.length })),
+            h('button', {
+              key: 'clear',
+              type: 'button',
+              className: 'dsc-mini',
+              title: t('clearSelection'),
+              onClick: () => controller.clearLineSelection(),
+            }, t('clearSelection'))),
           actions,
           discardButton,
           h(IconButton, { key: 'close', title: t('close'), onClick: () => controller.clearSelection() }, Icons.close(13))),
         h('div', { key: 'body', className: 'dsc-right-body' },
           diff.loading === true ? h('div', { className: 'dsc-note', style: { padding: '10px' } }, t('loading')) : null,
           diff.error !== null && diff.error !== undefined ? h('div', { className: 'dsc-error', style: { margin: '10px' } }, diff.error) : null,
-          h(DiffRows, { key: 'rows', rows })))
+          h(DiffRows, {
+            key: 'rows',
+            rows,
+            patchable: canPatch,
+            selection: activeSelection,
+            diff,
+            repo,
+            controller,
+            t,
+          })))
     }
 
     /**
@@ -2677,7 +3298,9 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
       const commits = needle === ''
         ? history.commits
         : history.commits.filter(commit => `${commit.subject} ${commit.author} ${commit.hash} ${commit.short}`.toLowerCase().includes(needle))
-      const selected = history.selectedHash === null ? null : history.commits.find(commit => commit.hash === history.selectedHash)
+      const selected = history.selectedHash === null
+        ? null
+        : history.commits.find(commit => commit.hash === history.selectedHash) ?? null
 
       return h('div', { className: 'dsc-history' },
         h('div', { key: 'head', className: 'dsc-right-head' },
@@ -2757,8 +3380,9 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
                     title: file.path,
                     onClick: () => { void controller.openCommitFile(selected.hash, file.path) },
                   },
-                    h('span', { className: `dsc-st ${statusClass(file.status)}` }, file.status),
-                    h('span', { className: 'dsc-file-name' }, file.origPath === null || file.origPath === undefined ? file.path : `${file.origPath} → ${file.path}`)))),
+                    h(FileIcon, { key: 'icon', name: file.path }),
+                    h('span', { className: 'dsc-file-name' }, file.origPath === null || file.origPath === undefined ? file.path : `${file.origPath} → ${file.path}`),
+                    h('span', { key: 'st', className: `dsc-st ${statusClass(file.status)}` }, file.status)))),
                 h('div', { key: 'diff', className: 'dsc-commit-diff' },
                   history.diff === null ? null : h(React.Fragment, null,
                     h('div', { key: 'head', className: 'dsc-right-head' },
@@ -2771,6 +3395,129 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
                       history.diff.loading === true ? h('div', { className: 'dsc-note', style: { padding: '10px' } }, t('loading')) : null,
                       history.diff.error !== null && history.diff.error !== undefined ? h('div', { className: 'dsc-error', style: { margin: '10px' } }, history.diff.error) : null,
                       h(DiffRows, { rows: diffRows }))))))))
+    }
+
+    /**
+     * 文件行右键菜单：位置自动收进视口，点外部 / 按 Esc / 滚动都会关闭。
+     * @param {{ menu: object, controller: object, t: Function }} props 属性。
+     * @returns {object} 元素。
+     */
+    function ContextMenu({ menu, controller, t }) {
+      const ref = React.useRef(null)
+      const [position, setPosition] = React.useState({ left: menu.x, top: menu.y })
+      React.useEffect(() => {
+        const node = ref.current
+        if (node === null) return
+        const width = node.offsetWidth || 208
+        const height = node.offsetHeight || 180
+        const margin = 8
+        setPosition({
+          left: Math.max(margin, Math.min(menu.x, window.innerWidth - width - margin)),
+          top: Math.max(margin, Math.min(menu.y, window.innerHeight - height - margin)),
+        })
+      }, [menu.x, menu.y])
+      React.useEffect(() => {
+        const onPointerDown = event => {
+          if (ref.current !== null && ref.current.contains(event.target)) return
+          controller.closeContextMenu()
+        }
+        const onKeyDown = event => { if (event.key === 'Escape') controller.closeContextMenu() }
+        const onScroll = () => controller.closeContextMenu()
+        window.addEventListener('mousedown', onPointerDown)
+        window.addEventListener('keydown', onKeyDown)
+        window.addEventListener('scroll', onScroll, true)
+        return () => {
+          window.removeEventListener('mousedown', onPointerDown)
+          window.removeEventListener('keydown', onKeyDown)
+          window.removeEventListener('scroll', onScroll, true)
+        }
+      }, [controller])
+
+      const repo = { path: menu.repoPath }
+      const entry = { path: menu.path, status: menu.status }
+      const item = (key, label) => h('button', {
+        key,
+        type: 'button',
+        className: 'dsc-menu-item',
+        onClick: event => {
+          event.stopPropagation()
+          controller.closeContextMenu()
+          return label.run()
+        },
+      }, label.icon ?? null, label.text)
+
+      return h('div', {
+        ref,
+        className: 'dsc-context-menu',
+        role: 'menu',
+        style: { left: `${position.left}px`, top: `${position.top}px` },
+        onContextMenu: event => event.preventDefault(),
+      },
+        item('relative', { text: t('copyRelativePath'), run: () => { void controller.copyPath(repo, menu.path, false) } }),
+        item('absolute', { text: t('copyAbsolutePath'), run: () => { void controller.copyPath(repo, menu.path, true) } }),
+        h('div', { key: 'sep-1', className: 'dsc-menu-sep' }),
+        item('reveal', { text: t('revealInFolder'), run: () => { void controller.revealFile(repo, menu.path) } }),
+        item('editor', { text: t('openInEditor'), run: () => { void controller.openInEditor(repo, menu.path) } }),
+        h('div', { key: 'sep-2', className: 'dsc-menu-sep' }),
+        item('ignore', { text: t('addToGitignore'), run: () => controller.openIgnoreDialog(repo, entry) }))
+    }
+
+    /**
+     * 「加入 .gitignore」确认框。
+     * @param {{ dialog: object, controller: object, t: Function }} props 属性。
+     * @returns {object} 元素。
+     */
+    function IgnoreDialog({ dialog, controller, t }) {
+      const dot = dialog.path.lastIndexOf('.')
+      const slash = dialog.path.lastIndexOf('/')
+      const extension = dot > slash + 1 ? `*${dialog.path.slice(dot)}` : ''
+      return h('div', { className: 'dsc-mask', onClick: () => controller.closeIgnoreDialog() },
+        h('div', { className: 'dsc-modal', role: 'dialog', 'aria-modal': true, onClick: event => event.stopPropagation() },
+          h('div', { className: 'dsc-modal-title' }, t('ignoreTitle')),
+          dialog.status !== 'U' ? h('div', { className: 'dsc-error' }, t('ignoreTrackedWarning')) : null,
+          h('div', { className: 'dsc-add-row' },
+            h('button', {
+              type: 'button',
+              className: 'dsc-btn',
+              onClick: () => { void controller.confirmIgnore('file') },
+            }, t('ignoreFile', { path: dialog.path })),
+            extension === '' ? null : h('button', {
+              type: 'button',
+              className: 'dsc-btn',
+              onClick: () => { void controller.confirmIgnore('extension') },
+            }, t('ignoreExtension', { pattern: extension }))),
+          h('div', { className: 'dsc-modal-actions' },
+            h('button', { type: 'button', className: 'dsc-btn', onClick: () => controller.closeIgnoreDialog() }, t('cancel')))))
+    }
+
+    /**
+     * 外部工具设置：编辑器偏好（自动 / Cursor / VS Code / 系统默认）。
+     * @param {{ state: any, controller: object, t: Function }} props 属性。
+     * @returns {object} 元素。
+     */
+    function SettingsDialog({ state, controller, t }) {
+      const options = [
+        ['auto', t('editorAuto')],
+        ['cursor', t('editorCursor')],
+        ['code', t('editorCode')],
+        ['system', t('editorSystem')],
+      ]
+      const detected = Object.entries(state.editors ?? {})
+        .filter(([, value]) => typeof value === 'string' && value !== '')
+        .map(([id]) => (id === 'cursor' ? 'Cursor' : 'VS Code'))
+      return h('div', { className: 'dsc-mask', onClick: () => controller.closeSettings() },
+        h('div', { className: 'dsc-modal', role: 'dialog', 'aria-modal': true, onClick: event => event.stopPropagation() },
+          h('div', { className: 'dsc-modal-title' }, t('externalTools')),
+          h('div', { className: 'dsc-modal-text' }, t('editorPreference')),
+          h('div', { className: 'dsc-list' }, options.map(([value, label]) => h('button', {
+            key: value,
+            type: 'button',
+            className: `dsc-branch-item${state.editor === value ? ' dsc-current' : ''}`,
+            onClick: () => { void controller.setEditor(value) },
+          }, state.editor === value ? '●' : '', label))),
+          h('div', { className: 'dsc-note' }, detected.length === 0 ? t('editorsNone') : t('editorsDetected', { list: detected.join(', ') })),
+          h('div', { className: 'dsc-modal-actions' },
+            h('button', { type: 'button', className: 'dsc-btn', onClick: () => controller.closeSettings() }, t('close')))))
     }
 
     /**
@@ -2802,13 +3549,17 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
         const onKey = event => {
           if (event.key !== 'Escape') return
           if (state.confirm !== null) controller.closeConfirm()
+          else if (state.contextMenu !== null) controller.closeContextMenu()
+          else if (state.ignoreDialog !== null) controller.closeIgnoreDialog()
+          else if (state.settingsDialog === true) controller.closeSettings()
           else if (state.branches !== null) controller.closeBranches()
           else if (state.directoryDialog === true) controller.closeDirectoryDialog()
+          else if (state.diffSelection !== null) controller.clearLineSelection()
           else if (state.selection !== null) controller.clearSelection()
         }
         window.addEventListener('keydown', onKey)
         return () => window.removeEventListener('keydown', onKey)
-      }, [state.confirm, state.branches, state.directoryDialog, state.selection, controller])
+      }, [state.confirm, state.contextMenu, state.ignoreDialog, state.settingsDialog, state.branches, state.directoryDialog, state.diffSelection, state.selection, controller])
 
       /**
        * 拖动分隔条调整左栏宽度。
@@ -2882,6 +3633,7 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
           h('span', { className: 'dsc-switch', 'data-on': state.onlyChanged === true ? 'true' : 'false' }),
           t('onlyChanged')),
         h('span', { key: 'spacer', className: 'dsc-spacer' }),
+        h(IconButton, { key: 'external', title: t('externalTools'), onClick: () => controller.openSettings() }, Icons.settings(14)),
         h(IconButton, { key: 'refresh', title: t('refresh'), onClick: () => { void controller.refresh() } }, Icons.refresh(14)),
         h(IconButton, { key: 'expand', title: t('expandAll'), onClick: () => controller.setAllExpanded(true) }, Icons.expand(14)),
         h(IconButton, { key: 'collapse', title: t('collapseAll'), onClick: () => controller.setAllExpanded(false) }, Icons.collapse(14)),
@@ -2924,7 +3676,7 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
       const rightContent = state.history !== null
         ? h(HistoryPanel, { key: 'history', history: state.history, hideMerges: state.historyHideMerges, controller, t })
         : (state.diff !== null
-          ? h(DiffPane, { key: 'diff', diff: state.diff, controller, t, repo: selectedRepo })
+          ? h(DiffPane, { key: 'diff', diff: state.diff, controller, t, repo: selectedRepo, selection: state.diffSelection })
           : (overviewRepo !== undefined
           ? h(RepoOverview, { key: 'overview', repo: overviewRepo, controller, t })
           : h('div', { key: 'placeholder', className: 'dsc-empty' },
@@ -2954,6 +3706,9 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
           : null,
         state.confirm !== null ? h(ConfirmDialog, { key: 'confirm', confirm: state.confirm, controller, t }) : null,
         state.branches !== null ? h(BranchDialog, { key: 'branches', branches: state.branches, controller, t }) : null,
+        state.contextMenu !== null ? h(ContextMenu, { key: 'context-menu', menu: state.contextMenu, controller, t }) : null,
+        state.ignoreDialog !== null ? h(IgnoreDialog, { key: 'ignore-dialog', dialog: state.ignoreDialog, controller, t }) : null,
+        state.settingsDialog === true ? h(SettingsDialog, { key: 'settings-dialog', state, controller, t }) : null,
         h('div', { key: 'toasts', className: 'dsc-toasts' }, state.toasts.map(item => h('div', {
           key: item.id,
           className: `dsc-toast dsc-toast-${item.tone}`,

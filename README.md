@@ -25,6 +25,10 @@
 - **分支切换与新建**：点仓库标题栏上的分支标签（会阻止冒泡，不触发卡片折叠）打开分支弹窗；`for-each-ref` 读取本地与远程分支（过滤 `/HEAD` 符号引用），带搜索框、本地/远程分组、每项最近提交时间；点远程分支在本地无同名时用 `--track` 建跟踪分支；底部可基于当前 HEAD 新建并切换（分支名走 `check-ref-format --branch` 校验）。变基进行中禁用切换，绝不使用 `-f`，切换失败会显示 Git 原始摘要并建议先储藏或提交。游离头指针显示为 `detached@abc1234`。
 - **提交历史（右侧主区）**：仓库标题栏的历史图标或「更多 → 查看提交历史」把右侧切成历史视图：搜索框、刷新、「隐藏 Merge 记录」开关（默认开启并持久化，开启时 `git log --no-merges` 保证分页条数准确，关闭时给多父提交打 `Merge` 标签）、默认 30 条 + 「加载更多」分页。点某条提交列出该次改动文件（`--name-status`，合并提交加 `-m --first-parent`），点文件在只读彩色 Diff 中查看（`git show`，不显示暂存/丢弃）；点左侧文件或储藏会自动切回 Diff 预览。
 - **撤销上次提交**：`...` 菜单里的「撤销上次提交」二次确认后执行 `git reset --soft HEAD~1`，改动完整保留在暂存区；`ahead = 0`（可能已推送）时确认框额外提醒不要随意强推共享分支；只有一条初始提交时给出明确中文错误。
+- **行数统计**：每个文件行在状态字母前显示 `N+` / `M-`（绿色新增、红色删除），数据来自一次 `git diff --numstat` + `git diff --cached --numstat`，不逐文件跑 diff；未跟踪文本文件（≤1MB 且非二进制）会统计新增行数，二进制文件不显示数字。
+- **Hunk 与行级暂存**：工作区 / 已暂存的文本 Diff 里，每个 `@@` 代码块右侧可「暂存此块」「丢弃此块」（丢弃二次确认）或「取消暂存此块」；点击变更行的行号槽可选中单行，按住 Shift 连选，Diff 顶部出现「暂存/取消暂存选中行（N）」与「清空选择」。补丁在宿主端按原始 Diff 构造（保留行尾空白、CRLF 与 `\ No newline` 标记）并通过 stdin 交给 `git apply --recount [-–unidiff-zero]`，提交历史、储藏预览、未跟踪与二进制文件保持只读。
+- **文件行右键菜单**：复制相对/绝对路径、在资源管理器中定位（Windows `explorer /select,`、macOS `open -R`、Linux `xdg-open`）、用外部编辑器打开（白名单 Cursor / VS Code，找不到回退系统默认程序，偏好可在顶部「外部工具」里切换）、加入 `.gitignore`（可选忽略此文件或该扩展名，已跟踪文件会提示需先 `git rm --cached`；规则去重、保留原换行风格）。
+- **文件类型图标**：内置内联 SVG（零网络依赖、14px），按文件名优先、扩展名次之匹配 php / js / ts / vue / html / css / py / go / java / sql / sh / json / yml / toml / xml / md / 图片 / Dockerfile / lock 文件等，左侧列表与右侧 Diff 头部共用。
 - **静默自动刷新**：窗口 `focus` 与页面 `visibilitychange` 触发一次静默刷新，4 秒节流防抖，不闪 loading。
 - **提交**：自适应高度输入框（默认 2 行，随内容增高，最多 5 行后内部滚动；`resize:none`、行高 18px、上下 padding 7px，文字不会被边框裁切），占位 `消息(Ctrl+Enter 在"<分支>"提交)`，`Ctrl/Cmd+Enter` 直接提交；主按钮「提交和同步」，下拉可切换仅提交 / 提交并推送 / 提交（修正 Amend）/ 拉取 / 推送 / 同步；未暂存任何文件就提交会先确认「暂存全部更改并提交」。
 - **文件树**：`暂存的更改`（悬停「全部取消暂存」）与 `更改`（悬停「全部丢弃」「全部暂存」）两组带数量角标；默认树形并压缩空父目录（`common/config` → `main-local.php`），可切换平铺列表。状态标记：`M` 改、`U`/`A` 新增、`D` 删除、`R` 重命名、`C` 冲突。
@@ -121,6 +125,9 @@ git clone https://github.com/LumiACGN/dsh-source-control.git
 | 提交历史 | `git log --max-count=<n+1> --skip=<s> [--no-merges] --pretty=format:%H<US>%h<US>%s<US>%an<US>%ar<US>%at<US>%P<RS>` |
 | 提交文件 / 补丁 | `git show --name-status --pretty=format: [-m --first-parent] <hash>` / `git show --pretty=format: [-m --first-parent] <hash> -- <path>` |
 | 撤销提交 | `git reset --soft HEAD~1`（执行前 `rev-parse --verify HEAD~1` 兜底） |
+| 行数统计 | `git diff --numstat -z` / `git diff --cached --numstat -z` |
+| Hunk / 行级 | `git apply --cached --recount -`、`--cached --reverse`、`--reverse`（丢弃）、行级追加 `--unidiff-zero`（补丁经 stdin） |
+| 定位 / 打开 | `explorer.exe /select,<abs>`、`open -R`、`xdg-open`；编辑器白名单 Cursor / VS Code，回退系统默认程序 |
 
 提交哈希统一按 `/^[0-9a-f]{7,40}$/i` 校验，文件路径经工作区边界校验后放在 `--` 之后，全部以参数数组执行；变基进行中禁止切换分支与撤销提交。
 

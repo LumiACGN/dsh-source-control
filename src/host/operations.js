@@ -11,9 +11,12 @@ import fs from 'node:fs/promises'
 
 import { mapLimit } from './concurrency.js'
 import { buildFileDiff } from './diff.js'
+import { addIgnoreRule, detectEditors, openInEditor, revealPath } from './external.js'
 import { GitError } from './git.js'
 import { ALL_SCOPES, pathKey } from './directories.js'
 import { assertBranchName, readBranches, readCommitFileDiff, readCommitFiles, readHistory } from './history.js'
+import { annotateUntracked, readNumstat } from './numstat.js'
+import { applyPatch as runApplyPatch, buildHunkPatch, buildLinesPatch, splitDiff } from './patch.js'
 import { discoverRepositories, readRebaseState, readRepositoryStatus } from './repos.js'
 import { ScopeError } from './scope.js'
 import { readStashDiff, readStashList } from './stash.js'
@@ -170,6 +173,8 @@ export function createOperations({ ctx, git, scope, directories, preferences, ge
         scopes,
         defaultScope: ALL_SCOPES,
         pullStrategy: await preferences.getPullStrategy(),
+        editor: await preferences.getEditor(),
+        editors: await detectEditors(),
         hasModel: ctx.get('llm') !== undefined,
         limits: { maxDiffChars: config.messageMaxDiffChars, pollIntervalMs: config.pollIntervalMs, maxScanDepth: config.maxScanDepth },
         store: directories.storePath(),
@@ -219,11 +224,22 @@ export function createOperations({ ctx, git, scope, directories, preferences, ge
 
       const statuses = await mapLimit(repositories, limit, async repository => {
         try {
-          const [status, rebase, stashes] = await Promise.all([
+          const [status, rebase, stashes, numstat] = await Promise.all([
             readRepositoryStatus(git, repository),
             readRebaseState(repository.path),
             readStashList(git, repository.path),
+            readNumstat(git, repository.path),
           ])
+          // 行数统计来自一次 --numstat，避免逐文件跑 diff；未跟踪文件单独按体积上限统计。
+          for (const entry of status.staged) {
+            const counted = numstat.staged.get(entry.path) ?? (entry.origPath === '' ? undefined : numstat.staged.get(entry.origPath))
+            if (counted !== undefined) Object.assign(entry, counted)
+          }
+          for (const entry of status.changes) {
+            const counted = numstat.unstaged.get(entry.path)
+            if (counted !== undefined) Object.assign(entry, counted)
+          }
+          await annotateUntracked(status.changes, repository.path)
           return {
             ...status,
             workspacePath: repository.workspacePath,
@@ -297,7 +313,99 @@ export function createOperations({ ctx, git, scope, directories, preferences, ge
         staged: input.staged === true,
         absolutePath: file.absolute,
       })
-      return { ...result, path: file.relative, staged: input.staged === true }
+      // 只有「工作区 / 已暂存」的文本差异支持 Hunk 与行级操作。
+      const patchable = result.isUntracked !== true && result.binary !== true && /^@@ /m.test(result.text)
+      return { ...result, path: file.relative, staged: input.staged === true, patchable }
+    },
+
+    /**
+     * 部分暂存：按 hunk 或选中行构造补丁并通过 stdin 交给 git apply。
+     * @param {{ repo?: unknown, path?: unknown, staged?: unknown, hunkIndex?: unknown, hunkHeader?: unknown, lines?: unknown, action?: unknown }} input 请求参数。
+     * @returns {Promise<object>} 执行结果。
+     */
+    async applyPatch(input) {
+      const repository = await locate(input)
+      const file = await scope.resolveRepositoryPath(repository, input.path)
+      const action = input.action === 'unstage' ? 'unstage' : (input.action === 'discard' ? 'discard' : 'stage')
+      const reverseView = action === 'unstage'
+      const diff = await git.safe(repository, [
+        'diff',
+        ...(reverseView ? ['--cached'] : []),
+        '--no-color',
+        '--no-ext-diff',
+        '--',
+        file.relative,
+      ])
+      if (!diff.ok) throw new GitError(diff.summary === '' ? '读取差异失败' : `读取差异失败：${diff.summary}`, { code: 'diff-failed' })
+      const parsed = splitDiff(diff.stdout)
+      if (parsed.hunks.length === 0) {
+        throw new ScopeError('该文件没有可操作的文本差异（可能是未跟踪或二进制文件）', 'patch-unavailable')
+      }
+      const hunkIndex = Number(input.hunkIndex)
+      if (!Number.isInteger(hunkIndex) || hunkIndex < 0) throw new ScopeError('代码块序号非法', 'patch-invalid')
+      const expected = typeof input.hunkHeader === 'string' ? input.hunkHeader.trim() : ''
+      const target = parsed.hunks[hunkIndex]
+      if (target === undefined || (expected !== '' && target.header.trim() !== expected)) {
+        throw new GitError('Diff 已发生变化，请刷新后重试', { code: 'patch-stale' })
+      }
+      const selected = Array.isArray(input.lines)
+        ? [...new Set(input.lines.map(Number).filter(value => Number.isInteger(value) && value >= 0))]
+        : []
+      const patch = selected.length > 0
+        ? buildLinesPatch(parsed, hunkIndex, selected, { reverse: reverseView })
+        : buildHunkPatch(parsed, hunkIndex)
+      const result = await runApplyPatch(git, repository, patch.text, { action, lines: selected.length > 0 })
+      return { ...result, action, path: file.relative, hunkIndex, lines: selected }
+    },
+
+    /**
+     * 在系统文件管理器中定位文件。
+     * @param {{ repo?: unknown, path?: unknown }} input 请求参数。
+     * @returns {Promise<object>} 执行结果。
+     */
+    async revealFile(input) {
+      const repository = await locate(input)
+      const file = await scope.resolveRepositoryPath(repository, input.path)
+      return { ok: await revealPath(file.absolute), path: file.relative }
+    },
+
+    /**
+     * 用外部编辑器打开文件（白名单，找不到时回退系统默认程序）。
+     * @param {{ repo?: unknown, path?: unknown }} input 请求参数。
+     * @returns {Promise<object>} 执行结果。
+     */
+    async openFileInEditor(input) {
+      const repository = await locate(input)
+      const file = await scope.resolveRepositoryPath(repository, input.path)
+      const preference = await preferences.getEditor()
+      const result = await openInEditor(file.absolute, preference)
+      return { ...result, preference, path: file.relative, absolutePath: file.absolute }
+    },
+
+    /**
+     * 往仓库根目录的 .gitignore 追加规则。
+     * @param {{ repo?: unknown, path?: unknown, mode?: unknown }} input 请求参数。
+     * @returns {Promise<object>} 执行结果。
+     */
+    async addToGitignore(input) {
+      const repository = await locate(input)
+      const file = await scope.resolveRepositoryPath(repository, input.path)
+      const mode = input.mode === 'extension' ? 'extension' : 'file'
+      const result = await addIgnoreRule(repository, file.relative, mode)
+      // .gitignore 只对未跟踪文件生效：用 ls-files 判断该路径是否已在版本控制里。
+      const trackedResult = await git.safe(repository, ['ls-files', '--error-unmatch', '--', file.relative])
+      const tracked = trackedResult.ok
+      return { ...result, mode, path: file.relative, tracked }
+    },
+
+    /**
+     * 保存外部编辑器偏好。
+     * @param {{ editor?: unknown }} input 请求参数。
+     * @returns {Promise<{ editor: string }>} 保存后的偏好。
+     */
+    async setEditor(input) {
+      const editor = await preferences.setEditor(input.editor)
+      return { editor }
     },
 
     /**
