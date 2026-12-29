@@ -1,5 +1,9 @@
 # 源代码管理（Source Control）
 
+[![test](https://github.com/LumiACGN/dsh-source-control/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/LumiACGN/dsh-source-control/actions/workflows/test.yml)
+[![license: MITNC-1.0](https://img.shields.io/badge/license-MITNC--1.0-blue.svg)](LICENSE)
+[![DSH](https://img.shields.io/badge/DSH-%5E0.4.0--rc.1-4c8dff.svg)](https://github.com/deepseek-ai/deepseek-harness)
+
 给 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 用的多工作区 Git 面板：侧边栏入口带未提交改动角标，面板以「左侧仓库/更改列表 + 右侧 Diff」的双栏布局管理 DSH 里**全部工作区**的仓库。
 
 > 一个 DSH bundle 插件（Host 半 + Client 半），无第三方运行时依赖。
@@ -33,6 +37,14 @@
 ## 安装
 
 插件目录即本仓库根目录。
+
+### 从 GitHub 获取
+
+```bash
+git clone https://github.com/LumiACGN/dsh-source-control.git
+```
+
+仓库地址：<https://github.com/LumiACGN/dsh-source-control>
 
 ### 在 DSH 里安装本地目录
 
@@ -184,4 +196,9 @@ npm test
 
 ## 许可
 
-MIT，见 [LICENSE](LICENSE)。
+本项目采用 **MIT + NO CLAUDE License（MITNC-1.0）**，全文见 [LICENSE](LICENSE)。
+
+- 对普通使用者，条款与 MIT 基本一致：可自由使用、复制、修改、分发、再许可与商用，只需保留版权与许可声明。
+- 额外限制：**Anthropic, PBC** 及其关联方、代表其行事的人员，以及由其拥有或控制的模型/产品/爬虫/训练与评测管线（含 Claude 系列产品、ClaudeBot 等）不在授权范围内；同时明示退出文本与数据挖掘豁免（含 EU DSM 指令 4(3)）。
+- 因为含主体限制，它属于 **source-available** 而非 OSI 认可的开源许可，GitHub 会把许可证显示为 “Other”。许可证原文与说明见 [the-shop/mitnc](https://github.com/the-shop/mitnc)。
+- `package.json` 的 `license` 字段写作 `SEE LICENSE IN LICENSE`，因为 MITNC-1.0 没有 SPDX 短标识。

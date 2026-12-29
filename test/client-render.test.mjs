@@ -33,7 +33,7 @@ async function git(cwd, args) {
 /** 创建已初始化并提交一次的仓库。 */
 async function initRepository(directory) {
   await fsp.mkdir(directory, { recursive: true })
-  await git(directory, ['init', '-q'])
+  await git(directory, ['init', '-q', '-b', 'master'])
   await git(directory, ['config', 'user.email', 'test@example.com'])
   await git(directory, ['config', 'user.name', 'Test'])
   await git(directory, ['config', 'commit.gpgsign', 'false'])
