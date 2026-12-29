@@ -27,10 +27,12 @@
 - **撤销上次提交**：`...` 菜单里的「撤销上次提交」二次确认后执行 `git reset --soft HEAD~1`，改动完整保留在暂存区；`ahead = 0`（可能已推送）时确认框额外提醒不要随意强推共享分支；只有一条初始提交时给出明确中文错误。
 - **行数统计**：每个文件行在状态字母前显示 `N+` / `M-`（绿色新增、红色删除），数据来自一次 `git diff --numstat` + `git diff --cached --numstat`，不逐文件跑 diff；未跟踪文本文件（≤1MB 且非二进制）会统计新增行数，二进制文件不显示数字。
 - **Hunk 与行级暂存**：工作区 / 已暂存的文本 Diff 里，每个 `@@` 代码块右侧可「暂存此块」「丢弃此块」（丢弃二次确认）或「取消暂存此块」；点击变更行的行号槽可选中单行，按住 Shift 连选，Diff 顶部出现「暂存/取消暂存选中行（N）」与「清空选择」。补丁在宿主端按原始 Diff 构造（保留行尾空白、CRLF 与 `\ No newline` 标记）并通过 stdin 交给 `git apply --recount [-–unidiff-zero]`，提交历史、储藏预览、未跟踪与二进制文件保持只读。
-- **文件行右键菜单**：复制相对/绝对路径、在文件夹显示、打开方式、加入 `.gitignore`（可选忽略此文件或该扩展名，已跟踪文件会提示需先 `git rm --cached`；规则去重、保留原换行风格）。
+- **文件行右键菜单**：渲染用 DSH 官方的 `Menu` 组件（同一套圆角卡片、柔和阴影、左侧图标列、悬停态、细分割线与键盘导航，主题切换自动跟随），条目分四组——浏览与编辑（在侧边栏打开 / 在浮窗中打开）、系统与外部（在文件夹显示 / 打开方式 / 复制相对路径 / 复制绝对路径）、Git 快捷操作（暂存或取消暂存 / 丢弃更改，二次确认 / 加入 `.gitignore`）、AI 联动（添加到对话）。
+- **用的都是官方接口**：`ctx.sidebarRight.openResourceIn`（侧边栏 / 浮窗）、宿主 `desktopFiles`（在文件夹显示、打开方式的应用列表）、`ctx.conversation.input.addReferences`（添加到对话）、`ctx.contextMenus.notify`（提示条）。会话作用域不覆盖该文件时，浏览与 AI 两组会自动隐藏而不是给出失效按钮。
 - **直接复用 DSH 桌面服务**：定位与打开优先调用宿主自带的 `desktopFiles` 服务（`@deepseek-ai/dsh-api-workspace-files` → `native-command`），与 DSH 内置文件菜单同一实现；「打开方式」列表（应用名 + 官方图标、默认应用加粗）也来自该服务，所以记事本 / Word / Excel 等关联程序一并可用。服务不可用时退回内置实现，编辑器偏好（`auto` / `cursor` / `vscode` / `system`）仍可切换；**明确选了某个编辑器却找不到或启动失败会直接报错，不会静默回退**。
 - **内置兜底实现**：Electron 主进程里用 `shell.showItemInFolder`；否则 Windows 按官方算法把路径转成 `file:///` URI（转义 `,` `=`、保留中文）后 `explorer.exe ['/select,', target]`，**不能加 `SW_HIDE`**（否则文件夹窗口一起被隐藏），退出码 1 视为已交接；macOS `open -R`、Linux `xdg-open`；目标已删除时打开父目录。启动外部程序前会剔除 `ELECTRON_RUN_AS_NODE` 等变量，否则 VS Code / Cursor 会被当成 Node 直接退出。
-- **文件类型图标**：内置内联 SVG（零网络依赖、14px），按文件名优先、扩展名次之匹配 php / js / ts / vue / html / css / py / go / java / sql / sh / json / yml / toml / xml / md / 图片 / Dockerfile / lock 文件等，左侧列表与右侧 Diff 头部共用。
+- **文件类型图标**：直接调用 DSH 自带的 `FileTypeIcon`（`@deepseek-ai/dsh-client-ui-primitives/client`，与官方文件树、官方附件卡同一组件同一份美术资源），16px，`package.json` / `cordis.patch.yml` / `client.js` / `README.md` / `icon.svg` 与官方文件树完全一致；左侧文件树、平铺列表与右侧 Diff 头部共用。取不到该组件时退回一个中性文件页图标，不会让面板崩掉。
+- **提示条**：走官方 `ctx.contextMenus.notify(text, success)`，与官方菜单的提示同组件、同主题变量、同动效；服务不可用时才用面板内的 `light-dark()` 高对比度提示条兜底。
 - **静默自动刷新**：窗口 `focus` 与页面 `visibilitychange` 触发一次静默刷新，4 秒节流防抖，不闪 loading。
 - **提交**：自适应高度输入框（默认 2 行，随内容增高，最多 5 行后内部滚动；`resize:none`、行高 18px、上下 padding 7px，文字不会被边框裁切），占位 `消息(Ctrl+Enter 在"<分支>"提交)`，`Ctrl/Cmd+Enter` 直接提交；主按钮「提交和同步」，下拉可切换仅提交 / 提交并推送 / 提交（修正 Amend）/ 拉取 / 推送 / 同步；未暂存任何文件就提交会先确认「暂存全部更改并提交」。
 - **文件树**：`暂存的更改`（悬停「全部取消暂存」）与 `更改`（悬停「全部丢弃」「全部暂存」）两组带数量角标；默认树形并压缩空父目录（`common/config` → `main-local.php`），可切换平铺列表。状态标记：`M` 改、`U`/`A` 新增、`D` 删除、`R` 重命名、`C` 冲突。

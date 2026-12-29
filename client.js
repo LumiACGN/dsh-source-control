@@ -133,7 +133,7 @@ window.__ModuleLoader__.load({
         lineCounts: '{additions} added, {deletions} removed',
         copyRelativePath: 'Copy relative path',
         copyAbsolutePath: 'Copy absolute path',
-        revealInFolder: 'Reveal in file manager',
+        revealInFolder: 'Show in folder',
         openInEditor: 'Open in external editor',
         addToGitignore: 'Add to .gitignore',
         pathCopied: 'Path copied',
@@ -148,6 +148,11 @@ window.__ModuleLoader__.load({
         openWithCursor: 'Open with Cursor',
         openWithVSCode: 'Open with VS Code',
         openWithSystem: 'Open with the system default app',
+        openInSidebar: 'Open in the sidebar',
+        openInFloat: 'Open in a floating window',
+        addToChat: 'Add to chat',
+        browseUnavailable: 'The host has no sidebar service, so the file cannot be opened there.',
+        chatUnavailable: 'The chat input cannot take file references right now.',
         openWith: 'Open with',
         openWithLoading: 'Reading the app list…',
         openWithEmpty: 'No associated app found',
@@ -322,7 +327,7 @@ window.__ModuleLoader__.load({
         lineCounts: '{additions} 行新增，{deletions} 行删除',
         copyRelativePath: '复制相对路径',
         copyAbsolutePath: '复制绝对路径',
-        revealInFolder: '在资源管理器中定位',
+        revealInFolder: '在文件夹显示',
         openInEditor: '用外部编辑器打开',
         addToGitignore: '加入 .gitignore',
         pathCopied: '已复制路径',
@@ -337,6 +342,11 @@ window.__ModuleLoader__.load({
         openWithCursor: '用 Cursor 打开',
         openWithVSCode: '用 VS Code 打开',
         openWithSystem: '用系统默认程序打开',
+        openInSidebar: '在侧边栏打开',
+        openInFloat: '在浮窗中打开',
+        addToChat: '添加到对话',
+        browseUnavailable: '当前宿主没有侧边栏服务，无法在侧边栏打开该文件。',
+        chatUnavailable: '当前对话输入框暂时不接受文件引用。',
         openWith: '打开方式',
         openWithLoading: '正在读取应用列表…',
         openWithEmpty: '没有找到关联的应用',
@@ -718,233 +728,55 @@ window.__ModuleLoader__.load({
       ]),
     }
 
-    /** 徽标字体：只用系统无衬线，避免任何外部字体依赖。 */
-    const BADGE_FONT = 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif'
-
     /**
-     * 生成一个无默认描边的 SVG 外壳（彩色图标自己决定 fill/stroke）。
-     * @param {number} size 边长。
-     * @param {object[]} children 子元素。
-     * @returns {object} SVG。
+     * 官方文件类型图标：直接复用 DSH 自带的 `FileTypeIcon`（与官方文件树同一个组件、同一份美术资源）。
+     *
+     * 通过与官方 bundle 相同的模块表 `require` 取得；取不到时退回一个极简通用文件图标，
+     * 保证面板不会因上游组件变化而整块崩掉。
      */
-    function rawIcon(size, children) {
-      return h('svg', {
-        width: size,
-        height: size,
-        viewBox: '0 0 16 16',
-        'aria-hidden': true,
-        focusable: 'false',
-        style: { display: 'block' },
-      }, children)
-    }
-
-    /**
-     * 圆角字母徽标（16×16），不同语言一眼可辨。
-     * @param {number} size 边长。
-     * @param {{ bg: string, fg: string, text: string, fontSize?: number }} style 样式。
-     * @returns {object} SVG。
-     */
-    function badgeIcon(size, style) {
-      return rawIcon(size, [
-        h('rect', { key: 'bg', x: 0.8, y: 0.8, width: 14.4, height: 14.4, rx: 3.2, fill: style.bg }),
-        h('text', {
-          key: 'text',
-          x: 8,
-          y: 8.2,
-          fill: style.fg,
-          'font-size': style.fontSize ?? 6.2,
-          'font-weight': 700,
-          'font-family': BADGE_FONT,
-          'text-anchor': 'middle',
-          'dominant-baseline': 'middle',
-        }, style.text),
-      ])
-    }
-
-    /** 字母徽标配置（色值参考各语言官方色）。 */
-    const FILE_BADGES = {
-      php: { bg: '#777BB4', fg: '#FFFFFF', text: 'PHP', fontSize: 4.6 },
-      js: { bg: '#F7DF1E', fg: '#1A1A1A', text: 'JS', fontSize: 6.4 },
-      ts: { bg: '#3178C6', fg: '#FFFFFF', text: 'TS', fontSize: 6.4 },
-      go: { bg: '#00ADD8', fg: '#FFFFFF', text: 'GO', fontSize: 6.2 },
-      java: { bg: '#E76F00', fg: '#FFFFFF', text: 'JV', fontSize: 5.6 },
-      python: { bg: '#3776AB', fg: '#FFD43B', text: 'PY', fontSize: 6.2 },
-      shell: { bg: '#1F6F3A', fg: '#B7F7C1', text: '>_', fontSize: 6 },
-    }
-
-    /** 彩色图形图标：填充色写死在各图元上，浅色/深色主题都清晰。 */
-    const FILE_GLYPHS = {
-      react: size => rawIcon(size, [
-        h('rect', { key: 'bg', x: 0.8, y: 0.8, width: 14.4, height: 14.4, rx: 3.2, fill: '#0B2A33' }),
-        h('g', { key: 'rings', fill: 'none', stroke: '#61DAFB', 'stroke-width': 1.1 },
-          h('ellipse', { cx: 8, cy: 8, rx: 5.6, ry: 2.2 }),
-          h('ellipse', { cx: 8, cy: 8, rx: 5.6, ry: 2.2, transform: 'rotate(60 8 8)' }),
-          h('ellipse', { cx: 8, cy: 8, rx: 5.6, ry: 2.2, transform: 'rotate(120 8 8)' })),
-        h('circle', { key: 'dot', cx: 8, cy: 8, r: 1.3, fill: '#61DAFB' }),
-      ]),
-      vue: size => rawIcon(size, [
-        h('path', { key: 'a', d: 'M1.6 3.2h3.6L8 8.1l2.8-4.9h3.6L8 13.6z', fill: '#42B883' }),
-        h('path', { key: 'b', d: 'M5.2 3.2h2.6L8 5.4l.6-2.2h2.6L8 9.2z', fill: '#35495E' }),
-      ]),
-      markup: size => rawIcon(size, [
-        h('g', { key: 'g', fill: 'none', stroke: '#E44D26', 'stroke-width': 1.7, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' },
-          h('path', { d: 'M5.4 4.4L2.2 8l3.2 3.6' }),
-          h('path', { d: 'M10.6 4.4L13.8 8l-3.2 3.6' })),
-      ]),
-      css: size => rawIcon(size, [
-        h('g', { key: 'g', fill: 'none', stroke: '#2965F1', 'stroke-width': 1.6, 'stroke-linecap': 'round' },
-          h('path', { d: 'M6.3 2.6L4.9 13.4' }),
-          h('path', { d: 'M11.1 2.6L9.7 13.4' }),
-          h('path', { d: 'M2.8 6.2h10.4' }),
-          h('path', { d: 'M2.8 9.8h10.4' })),
-      ]),
-      scss: size => rawIcon(size, [
-        h('g', { key: 'g', fill: 'none', stroke: '#CD6799', 'stroke-width': 1.6, 'stroke-linecap': 'round' },
-          h('path', { d: 'M6.3 2.6L4.9 13.4' }),
-          h('path', { d: 'M11.1 2.6L9.7 13.4' }),
-          h('path', { d: 'M2.8 6.2h10.4' }),
-          h('path', { d: 'M2.8 9.8h10.4' })),
-      ]),
-      json: size => rawIcon(size, [
-        h('g', { key: 'g', fill: 'none', stroke: '#D9A400', 'stroke-width': 1.5, 'stroke-linecap': 'round' },
-          h('path', { d: 'M6 2.6c-1.5 0-1.9.8-1.9 2v1.2c0 .9-.5 1.5-1.3 1.5.8 0 1.3.6 1.3 1.5v1.2c0 1.2.4 2 1.9 2' }),
-          h('path', { d: 'M10 2.6c1.5 0 1.9.8 1.9 2v1.2c0 .9.5 1.5 1.3 1.5-.8 0-1.3.6-1.3 1.5v1.2c0 1.2-.4 2-1.9 2' })),
-      ]),
-      markdown: size => rawIcon(size, [
-        h('text', {
-          key: 'm',
-          x: 5,
-          y: 8.6,
-          fill: '#519ABA',
-          'font-size': 7,
-          'font-weight': 700,
-          'font-family': BADGE_FONT,
-          'text-anchor': 'middle',
-          'dominant-baseline': 'middle',
-        }, 'M'),
-        h('g', { key: 'arrow', fill: 'none', stroke: '#519ABA', 'stroke-width': 1.3, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' },
-          h('path', { d: 'M11.6 3.8v7' }),
-          h('path', { d: 'M9.4 8.8l2.2 2.2 2.2-2.2' })),
-      ]),
-      database: size => rawIcon(size, [
-        h('g', { key: 'g', fill: 'none', stroke: '#3E9BC4', 'stroke-width': 1.3 },
-          h('ellipse', { cx: 8, cy: 4.4, rx: 4.4, ry: 1.9 }),
-          h('path', { d: 'M3.6 4.4v7.2c0 1 2 1.9 4.4 1.9s4.4-.9 4.4-1.9V4.4' }),
-          h('path', { d: 'M3.6 8c0 1 2 1.9 4.4 1.9s4.4-.9 4.4-1.9' })),
-      ]),
-      config: size => rawIcon(size, [
-        h('g', { key: 'lines', fill: 'none', stroke: '#8A9199', 'stroke-width': 1.4, 'stroke-linecap': 'round' },
-          h('path', { d: 'M2.6 4.4h10.8' }),
-          h('path', { d: 'M2.6 8h10.8' }),
-          h('path', { d: 'M2.6 11.6h10.8' })),
-        h('circle', { key: 'k1', cx: 5.4, cy: 4.4, r: 1.6, fill: '#8A9199' }),
-        h('circle', { key: 'k2', cx: 10.6, cy: 8, r: 1.6, fill: '#8A9199' }),
-        h('circle', { key: 'k3', cx: 6.6, cy: 11.6, r: 1.6, fill: '#8A9199' }),
-      ]),
-      image: size => rawIcon(size, [
-        h('rect', { key: 'a', x: 2.2, y: 3.2, width: 11.6, height: 9.6, rx: 1.8, fill: 'none', stroke: '#4CAF50', 'stroke-width': 1.4 }),
-        h('circle', { key: 'b', cx: 5.8, cy: 6.4, r: 1, fill: '#FFC107' }),
-        h('path', { key: 'c', d: 'M3.2 11.4l3.2-3.2 2.2 2.2 1.8-1.6 2.6 2.6', fill: '#4CAF50' }),
-      ]),
-      git: size => rawIcon(size, [
-        h('g', { key: 'g', fill: 'none', stroke: '#F05032', 'stroke-width': 1.5, 'stroke-linecap': 'round' },
-          h('circle', { cx: 4.8, cy: 4, r: 1.4 }),
-          h('circle', { cx: 4.8, cy: 12, r: 1.4 }),
-          h('circle', { cx: 11.2, cy: 6, r: 1.4 }),
-          h('path', { d: 'M4.8 5.4v5.2M11.2 7.4c0 1.9-1.5 2.8-3.2 3.5' })),
-      ]),
-      docker: size => rawIcon(size, [
-        h('g', { key: 'g', fill: 'none', stroke: '#2496ED', 'stroke-width': 1.35, 'stroke-linejoin': 'round' },
-          h('rect', { x: 2.4, y: 7, width: 10.4, height: 4.8, rx: 1 }),
-          h('path', { d: 'M5.2 7V4.6h2.3V7M8 7V4.6h2.3V7' }),
-          h('path', { d: 'M13.2 8.2c.9 0 1.5.6 1.4 1.5' })),
-      ]),
-      lock: size => rawIcon(size, [
-        h('g', { key: 'g', fill: 'none', stroke: '#B0894A', 'stroke-width': 1.4 },
-          h('rect', { x: 3.4, y: 7, width: 9.2, height: 6.6, rx: 1.4 }),
-          h('path', { d: 'M5.6 7V5.4a2.4 2.4 0 0 1 4.8 0V7' })),
-      ]),
-      archive: size => rawIcon(size, [
-        h('g', { key: 'g', fill: 'none', stroke: '#B0894A', 'stroke-width': 1.35, 'stroke-linejoin': 'round' },
-          h('rect', { x: 2.8, y: 2.6, width: 10.4, height: 10.8, rx: 1.4 }),
-          h('path', { d: 'M8 2.8v3.2M8 7.4v1.4M8 10.4v1.4' })),
-      ]),
-      doc: size => rawIcon(size, [
-        h('g', { key: 'g', fill: 'none', stroke: '#7A8794', 'stroke-width': 1.35, 'stroke-linejoin': 'round' },
-          h('path', { d: 'M4 2.4h5.2L12 5.2v8.4H4z' }),
-          h('path', { d: 'M9 2.6v3h3' }),
-          h('path', { d: 'M6 8.4h4M6 10.6h3' })),
-      ]),
-      file: size => rawIcon(size, [
-        h('g', { key: 'g', fill: 'none', stroke: '#8A9199', 'stroke-width': 1.4, 'stroke-linejoin': 'round' },
-          h('path', { d: 'M4 2.4h5.2L12 5.2v8.4H4z' }),
-          h('path', { d: 'M9 2.6v3h3' })),
-      ]),
-    }
-
-    /**
-     * 文件名 → 图标种类（先按完整文件名，再按扩展名，大小写不敏感）。
-     * @param {string} fileName 文件名或路径。
-     * @returns {string} 图标种类。
-     */
-    function fileIconKind(fileName) {
-      const base = String(fileName ?? '').split('/').pop().toLowerCase()
-      if (base === 'package.json' || base === 'composer.json') return 'json'
-      if (base === 'pnpm-lock.yaml' || base === 'package-lock.json' || base === 'yarn.lock') return 'lock'
-      if (base === '.gitignore' || base === '.gitattributes') return 'git'
-      if (base === 'dockerfile' || base.startsWith('dockerfile.')) return 'docker'
-      const dot = base.lastIndexOf('.')
-      const extension = dot <= 0 ? '' : base.slice(dot + 1)
-      switch (extension) {
-        case 'php': return 'php'
-        case 'js': case 'mjs': case 'cjs': return 'js'
-        case 'ts': case 'mts': case 'cts': return 'ts'
-        case 'jsx': case 'tsx': return 'react'
-        case 'vue': case 'svelte': return 'vue'
-        case 'html': case 'htm': return 'markup'
-        case 'css': return 'css'
-        case 'scss': case 'sass': return 'scss'
-        case 'less': return 'scss'
-        case 'py': return 'python'
-        case 'go': return 'go'
-        case 'java': case 'kt': return 'java'
-        case 'sql': return 'database'
-        case 'sh': case 'bash': case 'zsh': case 'ps1': case 'bat': case 'cmd': return 'shell'
-        case 'json': case 'jsonc': return 'json'
-        case 'yml': case 'yaml': case 'toml': case 'ini': case 'env': case 'conf': case 'properties': return 'config'
-        case 'xml': case 'plist': return 'markup'
-        case 'md': case 'markdown': case 'mdx': return 'markdown'
-        case 'txt': return 'doc'
-        case 'svg': case 'png': case 'jpg': case 'jpeg': case 'webp': case 'gif': case 'ico': case 'avif': return 'image'
-        case 'zip': case 'gz': case 'tar': case 'tgz': case '7z': case 'rar': return 'archive'
-        case 'lock': return 'lock'
-        default: return 'file'
+    const PRIMITIVES = (() => {
+      try {
+        const loaded = require('@deepseek-ai/dsh-client-ui-primitives/client')
+        return loaded !== null && typeof loaded === 'object' ? loaded : null
+      } catch {
+        return null
       }
-    }
+    })()
 
     /**
-     * 文件类型图标（内置内联 SVG，零网络依赖）。
+     * 文件类型图标（优先官方实现）。
      * @param {{ name: string, size?: number }} props 属性。
      * @returns {object} 元素。
      */
     function FileIcon({ name, size }) {
-      const kind = fileIconKind(name)
       const edge = size ?? 16
-      const badge = FILE_BADGES[kind]
-      const glyph = badge === undefined ? (FILE_GLYPHS[kind] ?? FILE_GLYPHS.file) : null
-      return h('span', {
+      const frame = content => h('span', {
         className: 'dsc-ficon',
         style: { width: `${edge}px`, height: `${edge}px` },
         'aria-hidden': true,
-        'data-kind': kind,
-      }, badge === undefined ? glyph(edge) : badgeIcon(edge, badge))
+      }, content)
+      if (PRIMITIVES !== null && typeof PRIMITIVES.FileTypeIcon === 'function') {
+        return frame(h(PRIMITIVES.FileTypeIcon, { path: String(name ?? ''), size: edge }))
+      }
+      return frame(h('svg', {
+        width: edge,
+        height: edge,
+        viewBox: '0 0 16 16',
+        fill: 'none',
+        stroke: 'currentColor',
+        'stroke-width': 1.2,
+        'stroke-linejoin': 'round',
+      }, [
+        h('path', { key: 'a', d: 'M4 1.6h5l3.4 3.4v9.4H4z' }),
+        h('path', { key: 'b', d: 'M9 1.6V5h3.4' }),
+      ]))
     }
 
     // -------------------------------------------------------------- 控制器
 
     /**
      * 创建面板控制器。
-     * @param {{ get t(): Function, locale: object }} runtime 运行时引用。
+     * @param {{ get t(): Function, locale: object, ctx?: object }} runtime 运行时引用。
      * @returns {object} 控制器。
      */
     function createController(runtime) {
@@ -1025,10 +857,22 @@ window.__ModuleLoader__.load({
 
       /**
        * 弹出一条提示。
+       *
+       * 优先走 DSH 官方通知：`ctx.contextMenus.notify(text, success)`，与官方菜单的提示条同一实现
+       * （同一组件、同一主题变量、同一动效）；服务不可用时才退回面板内的提示条。
        * @param {'success' | 'error' | 'info'} tone 语气。
        * @param {string} text 文本。
        */
       function toast(tone, text) {
+        const menus = runtime.ctx?.get?.('contextMenus')
+        if (menus !== null && menus !== undefined && typeof menus.notify === 'function') {
+          try {
+            menus.notify(text, tone === 'success')
+            return
+          } catch {
+            // 官方通知不可用，继续走面板内提示条。
+          }
+        }
         const id = `${Date.now()}-${Math.random().toString(16).slice(2)}`
         store.setState(state => ({ toasts: [...state.toasts, { id, tone, text }].slice(-4) }))
         const timer = window.setTimeout(() => {
@@ -1970,6 +1814,17 @@ window.__ModuleLoader__.load({
       }
 
       /**
+       * 判断文件是否位于某个目录之下（大小写不敏感，兼容两种分隔符）。
+       * @param {string} file 文件绝对路径。
+       * @param {string} directory 目录绝对路径。
+       * @returns {boolean} 在其之下为 true。
+       */
+      function isInsideDirectory(file, directory) {
+        const normalize = value => String(value).replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
+        return normalize(file).startsWith(`${normalize(directory)}/`)
+      }
+
+      /**
        * 复制相对或绝对路径。
        * @param {object} repo 仓库。
        * @param {string} relativePath 相对路径。
@@ -2059,26 +1914,103 @@ window.__ModuleLoader__.load({
        * @param {{ x: number, y: number }} position 位置。
        */
       function openContextMenu(repo, entry, position) {
+        const absolutePath = absolutePathOf(repo.path, entry.path)
+        const found = findEntry(repo, entry.path)
         store.setState({
           contextMenu: {
             repoPath: repo.path,
             path: entry.path,
             status: entry.status,
+            staged: found?.staged === true,
+            absolutePath,
+            sessionId: sessionTarget(absolutePath),
             x: position.x,
             y: position.y,
             applications: null,
-            applicationsOpen: false,
           },
           menu: null,
         })
         void loadApplications(repo, entry.path)
       }
 
-      /** 展开/收起右键菜单里的「打开方式」列表。 */
-      function toggleApplications() {
-        const current = store.getState().contextMenu
-        if (current === null) return
-        store.setState({ contextMenu: { ...current, applicationsOpen: current.applicationsOpen !== true } })
+      /**
+       * 找出包含该文件的活动会话：官方的「在侧边栏/浮窗打开」「添加到对话」都按会话作用域工作。
+       * @param {string} absolutePath 文件绝对路径。
+       * @returns {string | null} 会话 id，找不到为 null。
+       */
+      function sessionTarget(absolutePath) {
+        const sessions = runtime.ctx?.get?.('sessions')
+        const list = sessions?.list?.getSnapshot?.()
+        const rows = list !== null && typeof list === 'object' ? list.byId : undefined
+        if (rows === null || typeof rows !== 'object') return null
+        for (const row of Object.values(rows)) {
+          if ((row?.retainedBy?.mainView ?? 0) <= 0) continue
+          const root = row.projectionValues?.workingDirectory ?? row.cwd
+          if (typeof root !== 'string' || root === '') continue
+          if (!isInsideDirectory(absolutePath, root)) continue
+          const id = row.id ?? row.sessionId
+          if (typeof id === 'string' && id !== '') return id
+        }
+        return null
+      }
+
+      /**
+       * 文件地址（与官方 `sessionFileAddress` 同构，供侧边栏的文本页认领）。
+       * @param {string} sessionId 会话 id。
+       * @param {string} absolutePath 文件绝对路径。
+       * @returns {string} `dsh-resource://file/session/...` 地址。
+       */
+      function fileAddress(sessionId, absolutePath) {
+        const encode = value => encodeURIComponent(value).replace(/%3A/gi, ':')
+        const segments = String(absolutePath).replace(/\\/g, '/').replace(/^(?:\.\/)+/, '').split('/').map(encode)
+        return `dsh-resource://file/session/${encode(sessionId)}/${segments.join('/')}`
+      }
+
+      /**
+       * 在官方侧边栏或浮窗里打开文件。
+       * @param {string} sessionId 会话 id。
+       * @param {string} absolutePath 文件绝对路径。
+       * @param {'sidebar' | 'float'} destination 落点。
+       */
+      function openInDestination(sessionId, absolutePath, destination) {
+        const sidebar = runtime.ctx?.get?.('sidebarRight')
+        if (sidebar === null || sidebar === undefined || typeof sidebar.openResourceIn !== 'function') {
+          toast('error', runtime.t('browseUnavailable'))
+          return
+        }
+        try {
+          sidebar.openResourceIn(sessionId, fileAddress(sessionId, absolutePath), { destination })
+        } catch (error) {
+          toast('error', error instanceof Error ? error.message : String(error))
+        }
+      }
+
+      /**
+       * 把文件作为引用插入当前会话的对话输入框（官方 `conversation.input` 服务）。
+       * @param {string} sessionId 会话 id。
+       * @param {string} absolutePath 文件绝对路径。
+       */
+      function addToChat(sessionId, absolutePath) {
+        try {
+          const sessions = runtime.ctx?.get?.('sessions')
+          const conversation = runtime.ctx?.get?.('conversation')
+          const binding = sessions?.binding?.(sessionId)
+          const input = binding === undefined || binding === null ? undefined : conversation?.input?.for?.(binding.ctx)
+          if (input === undefined || input === null || input.canInsertReferences?.() !== true) {
+            toast('error', runtime.t('chatUnavailable'))
+            return
+          }
+          const mention = /[\s"]/u.test(absolutePath) ? `@"${absolutePath}"` : `@${absolutePath}`
+          const name = absolutePath.replace(/\\/g, '/').split('/').pop() ?? absolutePath
+          const inserted = input.addReferences([{ source: 'reference', ref: mention, label: name, appearance: 'file', clipboardText: mention }])
+          if (inserted !== true) {
+            toast('error', runtime.t('chatUnavailable'))
+            return
+          }
+          input.focus?.()
+        } catch (error) {
+          toast('error', error instanceof Error ? error.message : String(error))
+        }
       }
 
       /** 关闭右键菜单。 */
@@ -2364,7 +2296,8 @@ window.__ModuleLoader__.load({
         openInEditor,
         openWithApplication,
         openContextMenu,
-        toggleApplications,
+        openInDestination,
+        addToChat,
         closeContextMenu,
         openIgnoreDialog,
         closeIgnoreDialog,
@@ -2572,16 +2505,8 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
 .dsc-menu.dsc-menu-right{left:auto;right:0}
 .dsc-menu-item{display:flex;align-items:center;gap:7px;width:100%;padding:5px 8px;border:0;border-radius:5px;background:transparent;color:var(--dsc-text);font:inherit;font-size:11.5px;text-align:left;cursor:pointer}
 .dsc-menu-item:hover{background:var(--dsc-hover)}
-.dsc-menu-group-text{flex:1;min-width:0}
-.dsc-menu-caret{flex:none;color:var(--dsc-faint);font-size:10px;line-height:1}
-.dsc-app-list{max-height:236px;overflow-y:auto;margin:2px 0 2px;padding:2px 0 2px 6px;border-left:1px solid var(--dsc-border)}
-.dsc-app-item{padding:4px 8px}
-.dsc-app-item.dsc-app-default{font-weight:600}
-.dsc-app-icon{flex:none;width:16px;height:16px;display:inline-flex;align-items:center;justify-content:center}
-.dsc-app-icon img{width:16px;height:16px;object-fit:contain;border-radius:2px}
-.dsc-app-icon-fallback{width:11px;height:11px;border-radius:2px;background:var(--dsc-border-strong)}
-.dsc-app-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.dsc-app-hint{padding:4px 8px;color:var(--dsc-faint);font-size:11px}
+.dsc-menu-danger{color:var(--dsw-alias-state-error-primary,var(--dsc-danger))}
+.dsc-menu-danger:hover{background:var(--dsw-alias-interactive-bg-hover-danger,var(--dsc-hover))}
 .dsc-menu-sep{height:1px;margin:4px 2px;background:var(--dsc-border)}
 .dsc-group{margin-top:6px}
 .dsc-group-head{display:flex;align-items:center;gap:6px;height:22px;padding:0 4px;color:var(--dsc-dim);font-size:11px;font-weight:600}
@@ -3571,118 +3496,145 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
                       h(DiffRows, { rows: diffRows }))))))))
     }
 
+    /** 官方图标：直接取 primitives 里的同一套图标组件。 */
+    const MENU_ICONS = {
+      sidebar: 'IconPanelLeftOutlineRegular',
+      float: 'IconRightUpOutlineRegular',
+      reveal: 'IconFolderOpenOutlineRegular',
+      copy: 'IconCopyOutlineRegular',
+      stage: 'IconPlusOutlineRegular',
+      unstage: 'IconCheckOutlineRegular',
+      discard: 'IconTrashOutlineRegular',
+      ignore: 'IconEyeOffOutlineRegular',
+      chat: 'IconQuoteOutlineRegular',
+      open: 'IconCodeOutlineRegular',
+    }
+
     /**
-     * 文件行右键菜单：位置自动收进视口，点外部 / 按 Esc / 滚动都会关闭。
+     * 按名字取官方图标组件；没有就返回 null（该行不带图标）。
+     * @param {string} key MENU_ICONS 的键。
+     * @returns {object | null} 元素。
+     */
+    function menuIcon(key) {
+      const name = MENU_ICONS[key]
+      const Icon = PRIMITIVES === null ? undefined : PRIMITIVES[name]
+      return typeof Icon === 'function' ? h(Icon, { key: key, size: 16 }) : null
+    }
+
+    /**
+     * 文件行右键菜单。
+     *
+     * 渲染直接使用 DSH 官方的 `Menu` 组件：同一个圆角卡片、柔和阴影、左侧图标列、
+     * 淡紫悬停态、细分割线与键盘导航都会跟着宿主主题走；动作本身调用官方宿主服务。
+     * 拿不到官方组件时退回等价列表，保证菜单永远可用。
      * @param {{ menu: object, controller: object, t: Function }} props 属性。
      * @returns {object} 元素。
      */
     function ContextMenu({ menu, controller, t }) {
-      const ref = React.useRef(null)
-      const [position, setPosition] = React.useState({ left: menu.x, top: menu.y })
-      React.useEffect(() => {
-        const node = ref.current
-        if (node === null) return
-        const width = node.offsetWidth || 208
-        const height = node.offsetHeight || 180
-        const margin = 8
-        setPosition({
-          left: Math.max(margin, Math.min(menu.x, window.innerWidth - width - margin)),
-          top: Math.max(margin, Math.min(menu.y, window.innerHeight - height - margin)),
-        })
-      }, [menu.x, menu.y])
-      React.useEffect(() => {
-        const onPointerDown = event => {
-          if (ref.current !== null && ref.current.contains(event.target)) return
-          controller.closeContextMenu()
-        }
-        const onKeyDown = event => { if (event.key === 'Escape') controller.closeContextMenu() }
-        const onScroll = () => controller.closeContextMenu()
-        window.addEventListener('mousedown', onPointerDown)
-        window.addEventListener('keydown', onKeyDown)
-        window.addEventListener('scroll', onScroll, true)
-        return () => {
-          window.removeEventListener('mousedown', onPointerDown)
-          window.removeEventListener('keydown', onKeyDown)
-          window.removeEventListener('scroll', onScroll, true)
-        }
-      }, [controller])
-
       const repo = { path: menu.repoPath }
       const entry = { path: menu.path, status: menu.status }
+      const absolutePath = typeof menu.absolutePath === 'string' ? menu.absolutePath : menu.path
+      const sessionId = typeof menu.sessionId === 'string' ? menu.sessionId : null
+      const applications = Array.isArray(menu.applications) ? menu.applications : []
       const state = controller.store.getState()
       const preference = state.editor
       const detected = state.editors ?? {}
-      // 菜单文字直接反映“这次会用什么打开”，方便一眼确认偏好已生效。
+      // 菜单文字直接反映「这次会用哪个编辑器」，方便一眼确认偏好已生效。
       const effective = preference === 'auto'
         ? (detected.cursor != null ? 'cursor' : (detected.vscode != null ? 'vscode' : 'system'))
         : (preference === 'cursor' || preference === 'vscode' || preference === 'system' ? preference : 'system')
       const editorText = effective === 'cursor'
         ? t('openWithCursor')
         : (effective === 'vscode' ? t('openWithVSCode') : t('openWithSystem'))
-      const item = (key, label) => h('button', {
-        key,
-        type: 'button',
-        className: 'dsc-menu-item',
-        onClick: event => {
-          event.stopPropagation()
-          controller.closeContextMenu()
-          return label.run()
-        },
-      }, label.icon ?? null, label.text)
 
-      // 「打开方式」直接读 DSH 官方 desktopFiles 的应用列表（含图标），与官方菜单一致。
-      const applications = Array.isArray(menu.applications) ? menu.applications : []
-      const applicationsOpen = menu.applicationsOpen === true
-      const applicationRow = app => h('button', {
-        key: `app-${app.id}`,
-        type: 'button',
-        className: `dsc-menu-item dsc-app-item${app.default === true ? ' dsc-app-default' : ''}`,
-        onClick: event => {
-          event.stopPropagation()
-          controller.closeContextMenu()
-          void controller.openWithApplication(repo, menu.path, app.id, app.name)
-        },
-      },
-        h('span', { key: 'icon', className: 'dsc-app-icon', 'aria-hidden': true },
-          app.icon === null ? h('span', { className: 'dsc-app-icon-fallback' }) : h('img', { src: app.icon, alt: '' })),
-        h('span', { key: 'name', className: 'dsc-app-name' }, app.name))
-      const applicationsPanel = !applicationsOpen ? null : h('div', { key: 'apps', className: 'dsc-app-list' },
-        menu.applications === null
-          ? h('div', { className: 'dsc-app-hint' }, t('openWithLoading'))
-          : (applications.length === 0
-            ? h('div', { className: 'dsc-app-hint' }, t('openWithEmpty'))
-            : applications.map(applicationRow)))
+      // 打开方式：官方 desktopFiles 的应用列表（带图标）；取不到时退回按偏好的那一项。
+      const openRows = applications.length === 0
+        ? [{ id: 'open-editor', label: editorText, icon: menuIcon('open') }]
+        : applications.map(app => ({
+          id: `open-app:${app.id}`,
+          label: app.name,
+          icon: app.icon === null || app.icon === undefined
+            ? menuIcon('open')
+            : h('img', { key: 'i', src: app.icon, width: 16, height: 16, alt: '', draggable: false }),
+        }))
 
+      const items = []
+      if (sessionId !== null) {
+        items.push({ id: 'sidebar', label: t('openInSidebar'), icon: menuIcon('sidebar') })
+        items.push({ id: 'float', label: t('openInFloat'), icon: menuIcon('float') })
+        items.push({ type: 'separator', id: 'sep-browse' })
+      }
+      items.push({ id: 'reveal', label: t('revealInFolder'), icon: menuIcon('reveal') })
+      items.push({ id: 'open-with', label: t('openWith'), icon: menuIcon('open'), submenu: openRows })
+      items.push({ type: 'separator', id: 'sep-system' })
+      items.push({ id: 'copy-relative', label: t('copyRelativePath'), icon: menuIcon('copy') })
+      items.push({ id: 'copy-absolute', label: t('copyAbsolutePath'), icon: menuIcon('copy') })
+      items.push({ type: 'separator', id: 'sep-git' })
+      items.push(menu.staged === true
+        ? { id: 'unstage', label: t('unstage'), icon: menuIcon('unstage') }
+        : { id: 'stage', label: t('stage'), icon: menuIcon('stage') })
+      items.push({ id: 'discard', label: t('discard'), icon: menuIcon('discard'), danger: true })
+      items.push({ id: 'ignore', label: t('addToGitignore'), icon: menuIcon('ignore') })
+      if (sessionId !== null) {
+        items.push({ type: 'separator', id: 'sep-ai' })
+        items.push({ id: 'add-to-chat', label: t('addToChat'), icon: menuIcon('chat') })
+      }
+
+      /**
+       * 执行菜单动作。
+       * @param {string} id 条目 id。
+       */
+      const select = id => {
+        controller.closeContextMenu()
+        if (id === 'sidebar' || id === 'float') {
+          if (sessionId !== null) controller.openInDestination(sessionId, absolutePath, id)
+          return
+        }
+        if (id.startsWith('open-app:')) {
+          const app = applications.find(candidate => candidate.id === id.slice('open-app:'.length))
+          if (app !== undefined) void controller.openWithApplication(repo, menu.path, app.id, app.name)
+          return
+        }
+        if (id === 'open-editor') { void controller.openInEditor(repo, menu.path); return }
+        if (id === 'reveal') { void controller.revealFile(repo, menu.path); return }
+        if (id === 'copy-relative') { void controller.copyPath(repo, menu.path, false); return }
+        if (id === 'copy-absolute') { void controller.copyPath(repo, menu.path, true); return }
+        if (id === 'stage') { void controller.stage(repo.path, [menu.path]); return }
+        if (id === 'unstage') { void controller.unstage(repo.path, [menu.path]); return }
+        if (id === 'discard') { controller.discard(repo, [menu.path]); return }
+        if (id === 'ignore') { controller.openIgnoreDialog(repo, entry); return }
+        if (id === 'add-to-chat' && sessionId !== null) controller.addToChat(sessionId, absolutePath)
+      }
+
+      if (PRIMITIVES !== null && typeof PRIMITIVES.Menu === 'function') {
+        return h(PRIMITIVES.Menu, {
+          open: true,
+          anchor: null,
+          items,
+          onSelect: select,
+          onClose: () => controller.closeContextMenu(),
+          portal: true,
+          contextual: true,
+          autoFocus: true,
+          anchorPoint: { x: menu.x, y: menu.y },
+        })
+      }
+
+      // 兜底：官方组件不可用时的等价列表（同样只用主题令牌，不写死颜色）。
+      const row = item => (item.type === 'separator'
+        ? h('div', { key: item.id, className: 'dsc-menu-sep' })
+        : h('button', {
+          key: item.id,
+          type: 'button',
+          className: `dsc-menu-item${item.danger === true ? ' dsc-menu-danger' : ''}`,
+          onClick: event => { event.stopPropagation(); select(item.id) },
+        }, item.icon ?? null, item.label))
       return h('div', {
-        ref,
         className: 'dsc-context-menu',
         role: 'menu',
-        style: { left: `${position.left}px`, top: `${position.top}px` },
+        style: { left: `${menu.x}px`, top: `${menu.y}px` },
         onContextMenu: event => event.preventDefault(),
-      },
-        item('relative', { text: t('copyRelativePath'), run: () => { void controller.copyPath(repo, menu.path, false) } }),
-        item('absolute', { text: t('copyAbsolutePath'), run: () => { void controller.copyPath(repo, menu.path, true) } }),
-        h('div', { key: 'sep-1', className: 'dsc-menu-sep' }),
-        item('reveal', { text: t('revealInFolder'), run: () => { void controller.revealFile(repo, menu.path) } }),
-        h('button', {
-          key: 'open-with',
-          type: 'button',
-          className: 'dsc-menu-item dsc-menu-group',
-          'aria-expanded': applicationsOpen,
-          onClick: event => {
-            event.stopPropagation()
-            controller.toggleApplications()
-          },
-        },
-          h('span', { key: 'text', className: 'dsc-menu-group-text' }, t('openWith')),
-          h('span', { key: 'caret', className: 'dsc-menu-caret' }, applicationsOpen ? '▾' : '▸')),
-        applicationsPanel,
-        // 系统应用列表拿不到时，保留按偏好直接打开的那一项。
-        applications.length === 0
-          ? item('editor', { text: editorText, run: () => { void controller.openInEditor(repo, menu.path) } })
-          : null,
-        h('div', { key: 'sep-2', className: 'dsc-menu-sep' }),
-        item('ignore', { text: t('addToGitignore'), run: () => controller.openIgnoreDialog(repo, entry) }))
+      }, items.map(row))
     }
 
     /**
@@ -4014,7 +3966,7 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, DICTIONARIES), 'source-control: dictionaries')
         const runtime = { t: ctx.locale.bind(NS), locale: ctx.locale, controller: null }
-        const controller = createController({ get t() { return runtime.t }, locale: ctx.locale })
+        const controller = createController({ get t() { return runtime.t }, locale: ctx.locale, ctx })
         runtime.controller = controller
         controller.runtime = runtime
         panelRuntime = runtime

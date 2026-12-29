@@ -206,6 +206,7 @@ const routes = {
     path: 'README.md',
   },
   // DSH 官方 desktopFiles 的「打开方式」列表（含图标 data URL）。
+  revealFile: { ok: true, via: 'desktop', path: 'README.md', absolutePath: 'D:\\repo\\README.md' },
   fileApplications: {
     applications: [
       { id: 'code.exe', name: 'Visual Studio Code', default: true, icon: 'data:image/png;base64,iVBORw0KGgo=' },
@@ -278,13 +279,71 @@ const run = new Function(
 run(fakeWindow, fakeDocument, fakeFetch, () => 0, () => {}, () => 0, () => {})
 
 assert.equal(captured?.id, 'dsh-source-control')
-const plugin = captured.factory(id => (id === 'react' ? fakeReact : {}))
+/** 官方 primitives 的替身：记录官方图标/菜单被调用的次数与参数。 */
+const iconLog = []
+const menuLog = []
+const fakeIcon = name => props => {
+  if (name === 'FileTypeIcon') iconLog.push({ path: props.path, size: props.size })
+  return node(`icon:${name}`, props, [])
+}
+const fakePrimitives = {
+  FileTypeIcon: fakeIcon('FileTypeIcon'),
+  Menu: props => {
+    menuLog.push(props)
+    return node('dsh-menu', {}, props.items.map(item => (
+      item.type === 'separator'
+        ? node('dsh-menu-separator', { id: item.id }, [])
+        : node('dsh-menu-item', { id: item.id, label: item.label, danger: item.danger, submenu: item.submenu }, [])
+    )))
+  },
+}
+for (const name of ['IconPanelLeftOutlineRegular', 'IconRightUpOutlineRegular', 'IconFolderOpenOutlineRegular', 'IconCopyOutlineRegular', 'IconPlusOutlineRegular', 'IconCheckOutlineRegular', 'IconTrashOutlineRegular', 'IconEyeOffOutlineRegular', 'IconQuoteOutlineRegular', 'IconCodeOutlineRegular']) {
+  fakePrimitives[name] = fakeIcon(name)
+}
+const plugin = captured.factory(id => (id === 'react' ? fakeReact : (id === '@deepseek-ai/dsh-client-ui-primitives/client' ? fakePrimitives : {})))
 assert.deepEqual(plugin.inject, ['slots', 'locale'])
 
 const registrations = []
 let dictionary = {}
+/** 官方服务替身：通知、侧边栏、对话引用、会话列表。 */
+const notifyLog = []
+const sidebarLog = []
+const referenceLog = []
+let sessionRoot = ''
 const fakeCtx = {
   effect(callback) { callback(); return () => {} },
+  get(name) {
+    if (name === 'contextMenus') {
+      return { notify(text, success) { notifyLog.push({ text, success }) } }
+    }
+    if (name === 'sessions') {
+      return {
+        list: {
+          getSnapshot: () => ({
+            byId: sessionRoot === ''
+              ? {}
+              : { s1: { id: 's1', retainedBy: { mainView: 1 }, projectionValues: { workingDirectory: sessionRoot } } },
+          }),
+        },
+        binding: () => ({ ctx: {} }),
+      }
+    }
+    if (name === 'sidebarRight') {
+      return { openResourceIn(sessionId, address, options) { sidebarLog.push({ sessionId, address, options }) } }
+    }
+    if (name === 'conversation') {
+      return {
+        input: {
+          for: () => ({
+            canInsertReferences: () => true,
+            addReferences: refs => { referenceLog.push(refs); return true },
+            focus: () => {},
+          }),
+        },
+      }
+    }
+    return undefined
+  },
   locale: {
     register(_namespace, dictionaries) { dictionary = dictionaries.zh; return () => {} },
     bind: () => (key, params) => {
@@ -794,11 +853,12 @@ assert.ok(text.includes('+2') && text.includes('-1'), '文件行应显示增删�
 assert.ok(collect(tree, 'className').includes('dsc-count-add'), '新增行数应有专属样式')
 assert.ok(collect(tree, 'className').includes('dsc-count-del'), '删除行数应有专属样式')
 assert.ok(collect(tree, 'className').filter(name => name === 'dsc-ficon').length > 0, '文件行应渲染类型图标')
-const iconKinds = collect(tree, 'data-kind')
-assert.ok(iconKinds.includes('php'), 'php 文件应有专属图标种类')
-assert.ok(iconKinds.includes('markdown'), 'markdown 文件应有专属图标种类')
-assert.ok(new Set(iconKinds).size >= 2, '不同语言不应共用同一个图标')
-assert.ok(text.includes('PHP'), 'php 图标应为字母徽标')
+// 图标改为官方 FileTypeIcon：逐个文件把路径交给官方组件，尺寸与官方文件树一致（16px）
+assert.ok(iconLog.length > 0, '应调用官方 FileTypeIcon 渲染图标')
+assert.ok(iconLog.some(item => item.path.endsWith('main-local.php')), 'php 文件应交给官方图标组件')
+assert.ok(iconLog.some(item => item.path.endsWith('README.md')), 'markdown 文件应交给官方图标组件')
+assert.ok(iconLog.every(item => item.size === 16), '图标尺寸应与官方文件树一致（16px）')
+assert.equal(text.includes('<svg'), false, '不应再自绘内联 SVG 图标')
 
 // 树形视图：文件行只显示 basename；平铺列表才补目录前缀
 function rowTextFor(tree, needle) {
@@ -826,12 +886,49 @@ walk(tree, (item) => {
 assert.ok(contextRow !== null, '文件行应绑定右键菜单')
 
 // 右键菜单：五项齐备，位置与行为正确
+sessionRoot = alphaRepoV4().path
+menuLog.length = 0
 controller.openContextMenu(alphaRepoV4(), { path: 'README.md', status: 'M' }, { x: 30, y: 30 })
+await new Promise(resolve => setTimeout(resolve, 0)) // 等官方应用列表回来
 tree = main.Component({ ...face })
-text = textOf(tree)
-for (const label of ['复制相对路径', '复制绝对路径', '在资源管理器中定位', '用系统默认程序打开', '加入 .gitignore']) {
-  assert.ok(text.includes(label), `右键菜单缺少「${label}」`)
+text = textOf(tree) // 展开函数组件，菜单才会真正渲染
+assert.ok(menuLog.length >= 1, '右键菜单应使用官方 Menu 组件渲染')
+const menuProps = menuLog[menuLog.length - 1]
+assert.equal(menuProps.portal, true, '菜单应 portal 到 body 并自动收进视口')
+assert.equal(menuProps.contextual, true, '应按指针位置弹出（contextual）')
+const menuLabels = menuProps.items.map(item => item.label).filter(label => typeof label === 'string')
+for (const label of ['在侧边栏打开', '在浮窗中打开', '在文件夹显示', '打开方式', '复制相对路径', '复制绝对路径', '暂存', '丢弃更改', '加入 .gitignore', '添加到对话']) {
+  assert.ok(menuLabels.includes(label), `右键菜单缺少「${label}」`)
 }
+const itemIds = menuProps.items.map(item => item.id)
+assert.ok(itemIds.indexOf('sidebar') < itemIds.indexOf('reveal'), '浏览分组应排在最前')
+assert.ok(itemIds.indexOf('reveal') < itemIds.indexOf('copy-relative'), '系统与外部操作应在复制路径之前')
+assert.ok(itemIds.indexOf('copy-absolute') < itemIds.indexOf('stage'), 'Git 快捷操作应在复制之后')
+assert.ok(itemIds.indexOf('stage') < itemIds.indexOf('add-to-chat'), 'AI 联动应排在最后')
+assert.equal(menuProps.items.find(item => item.id === 'discard').danger, true, '丢弃更改应为危险样式')
+const openRow = menuProps.items.find(item => item.id === 'open-with')
+assert.equal(openRow.submenu.length, 2, '打开方式应列出官方返回的应用')
+assert.ok(openRow.submenu[0].icon !== null && openRow.submenu[0].icon !== undefined, '应用行应带官方图标')
+assert.equal(menuProps.items.find(item => item.id === 'reveal').icon !== null, true, '菜单项应带官方图标')
+
+// 菜单动作走官方路径：侧边栏/浮窗用官方地址，添加到对话用官方引用接口
+sidebarLog.length = 0
+menuProps.onSelect('float')
+assert.equal(sidebarLog.length, 1, '应调用官方 sidebarRight.openResourceIn')
+assert.equal(sidebarLog[0].options.destination, 'float', '浮窗落点应传给官方服务')
+assert.ok(sidebarLog[0].address.startsWith('dsh-resource://file/session/s1/'), '地址应为官方 session 作用域形式')
+assert.ok(sidebarLog[0].address.includes('README.md'), '地址应指向该文件')
+referenceLog.length = 0
+menuProps.onSelect('add-to-chat')
+assert.equal(referenceLog.length, 1, '应调用官方 addReferences')
+assert.equal(referenceLog[0][0].appearance, 'file', '引用类型应为 file')
+assert.ok(referenceLog[0][0].ref.endsWith('README.md'), '引用内容应是该文件路径')
+notifyLog.length = 0
+await controller.revealFile(alphaRepoV4(), 'README.md')
+assert.equal(notifyLog.length, 0, '成功提示走官方通知前不应有失败提示')
+await controller.copyPath(alphaRepoV4(), 'README.md', false)
+assert.equal(notifyLog.length, 1, '提示应走官方 contextMenus.notify')
+assert.equal(notifyLog[0].success, true, '复制成功应为成功语气')
 clipboardLog.length = 0
 await controller.copyPath(alphaRepoV4(), 'README.md', false)
 assert.deepEqual(clipboardLog, ['README.md'], '复制相对路径')
@@ -885,29 +982,19 @@ walk(tree, (item) => { if (item.props?.['data-on'] === 'true') onDots.push(item)
 assert.equal(onDots.length, 1, '绿点只应出现在选中项')
 controller.closeSettings()
 
-// 右键菜单：打开方式来自宿主转发的 DSH 官方 desktopFiles 应用列表（含图标）
+// 打开方式来自宿主转发的 DSH 官方 desktopFiles 应用列表（含图标）
+callLog.length = 0
 controller.openContextMenu(alphaRepoV4(), { path: 'README.md', status: 'M' }, { x: 20, y: 20 })
-tree = main.Component({ ...face })
-assert.ok(textOf(tree).includes('用 VS Code 打开'), '应用列表未到时按偏好显示打开项')
 await new Promise(resolve => setTimeout(resolve, 0))
+tree = main.Component({ ...face })
+text = textOf(tree)
 assert.ok(callLog.includes('fileApplications'), '应请求官方应用列表')
-tree = main.Component({ ...face })
-assert.ok(textOf(tree).includes('打开方式'), '菜单应有「打开方式」')
-controller.toggleApplications()
-tree = main.Component({ ...face })
-const appRows = []
-walk(tree, item => {
-  if (typeof item.props?.className === 'string' && item.props.className.includes('dsc-app-item')) appRows.push(item)
-})
-assert.equal(appRows.length, 2, '应列出官方返回的关联应用')
-assert.ok(textOf(appRows[0]).includes('Visual Studio Code'), '应显示应用名')
-assert.ok(appRows[0].props.className.includes('dsc-app-default'), '默认应用应被标记')
-const appIcons = []
-walk(appRows[0], item => { if (item.type === 'img') appIcons.push(item) })
-assert.equal(appIcons.length, 1, '应用行应显示官方图标')
-assert.equal(appIcons[0].props.src, 'data:image/png;base64,iVBORw0KGgo=')
+const appsMenuProps = menuLog[menuLog.length - 1]
+const openApps = appsMenuProps.items.find(item => item.id === 'open-with').submenu
+assert.equal(openApps[0].label, 'Visual Studio Code', '默认应用应排在前面')
+assert.equal(openApps[0].icon.props.src, 'data:image/png;base64,iVBORw0KGgo=', '应用行应显示官方图标')
 calls.length = 0
-await controller.openWithApplication(alphaRepoV4(), 'README.md', 'notepad.exe', '记事本')
+appsMenuProps.onSelect('open-app:notepad.exe')
 assert.equal(calls.find(entry => entry.action === 'openFileInEditor')?.payload.application, 'notepad.exe', '点击应用行应把官方 app id 传给宿主')
 controller.closeContextMenu()
 tree = main.Component({ ...face })
