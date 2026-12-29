@@ -6,7 +6,7 @@
 # 只是由配置固定、不写入插件数据文件。
 - insert:
     - id: source-control
-      name: dsh-source-control
+      name: "@lumiacgn/dsh-source-control"
       config:
         maxScanDepth: 2
         messageMaxDiffChars: 12000
