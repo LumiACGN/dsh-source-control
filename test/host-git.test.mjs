@@ -724,6 +724,22 @@ assert.match(undoUnavailable.message, /只有一条初始提交/)
   assert.equal(await createPreferences({ pullStrategy: 'rebase' }).getEditor(), 'cursor')
   await store.setEditor('auto')
   await assert.rejects(() => store.setEditor('vim'), /不支持的编辑器偏好/)
+
+  // 编辑器探测：Windows 从 PATH 上的 .cmd 向上找真实 exe，类 Unix 直接用 PATH 脚本
+  const { detectEditors } = await import('../src/host/external.js')
+  const bin = path.join(root, 'fake-editors')
+  await fsp.mkdir(bin, { recursive: true })
+  if (process.platform === 'win32') {
+    await fsp.writeFile(path.join(bin, 'code.cmd'), '@echo off\n', 'utf8')
+    await fsp.writeFile(path.join(bin, 'Code.exe'), '', 'utf8')
+  } else {
+    await fsp.writeFile(path.join(bin, 'code'), '#!/bin/sh\n', 'utf8')
+    await fsp.chmod(path.join(bin, 'code'), 0o755)
+  }
+  const detected = await detectEditors({ PATH: bin })
+  assert.ok(detected.code !== null, '应从 PATH 上的启动器解析出编辑器')
+  assert.match(detected.code, /Code\.exe$|[\\/]code$/)
+  assert.equal(detected.cursor, null)
 }
 
 console.log('host-git.test.mjs 通过（临时目录 %s）', root)

@@ -69,23 +69,69 @@ function editorCandidates(id, env = process.env) {
 }
 
 /**
+ * 在 PATH 上找编辑器的启动器（Windows 是 `.cmd`，类 Unix 是软链脚本）。
+ * @param {string} id 编辑器 id。
+ * @param {NodeJS.ProcessEnv} env 环境变量。
+ * @returns {Promise<string | null>} 找到的路径。
+ */
+async function findOnPath(id, env) {
+  const entries = String(env.PATH ?? env.Path ?? '').split(path.delimiter).filter(entry => entry !== '')
+  const suffixes = process.platform === 'win32' ? ['.cmd', '.exe', ''] : ['']
+  for (const directory of entries) {
+    for (const suffix of suffixes) {
+      const candidate = path.join(directory, `${id}${suffix}`)
+      const accessible = await fs.access(candidate, constants.X_OK).then(() => true, () => false)
+      if (accessible) return candidate
+    }
+  }
+  return null
+}
+
+/**
+ * 从启动器目录向上找真正的 GUI 可执行文件（如 `bin\code.cmd` → `Code.exe`）。
+ * @param {string} shimPath 启动器路径。
+ * @param {string} exeName 可执行文件名。
+ * @returns {Promise<string | null>} 找到的路径。
+ */
+async function executableNearShim(shimPath, exeName) {
+  let directory = path.dirname(shimPath)
+  for (let depth = 0; depth < 5; depth += 1) {
+    const candidate = path.join(directory, exeName)
+    const accessible = await fs.access(candidate, constants.X_OK).then(() => true, () => false)
+    if (accessible) return candidate
+    const parent = path.dirname(directory)
+    if (parent === directory) break
+    directory = parent
+  }
+  return null
+}
+
+/**
+ * 解析一个编辑器的实际可执行文件。
+ * @param {string} id 编辑器 id。
+ * @param {NodeJS.ProcessEnv} env 环境变量。
+ * @returns {Promise<string | null>} 可执行文件路径。
+ */
+async function resolveEditor(id, env) {
+  for (const candidate of editorCandidates(id, env)) {
+    const accessible = await fs.access(candidate, constants.X_OK).then(() => true, () => false)
+    if (accessible) return candidate
+  }
+  const shim = await findOnPath(id, env)
+  if (shim === null) return null
+  if (process.platform !== 'win32') return shim
+  // Windows 上只认真实 exe：从 .cmd 向上找，找不到就不冒险走 cmd 拼命令。
+  return executableNearShim(shim, id === 'cursor' ? 'Cursor.exe' : 'Code.exe')
+}
+
+/**
  * 找出当前系统可用的编辑器。
  * @param {NodeJS.ProcessEnv} [env] 环境变量。
  * @returns {Promise<Record<'cursor' | 'code', string | null>>} id → 可执行文件路径。
  */
 export async function detectEditors(env = process.env) {
   const found = {}
-  for (const id of EDITORS) {
-    let hit = null
-    for (const candidate of editorCandidates(id, env)) {
-      const accessible = await fs.access(candidate, constants.X_OK).then(() => true, () => false)
-      if (accessible) {
-        hit = candidate
-        break
-      }
-    }
-    found[id] = hit
-  }
+  for (const id of EDITORS) found[id] = await resolveEditor(id, env)
   return found
 }
 
