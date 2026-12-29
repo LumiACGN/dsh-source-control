@@ -1937,10 +1937,8 @@ window.__ModuleLoader__.load({
        * @param {{ path: string, status: string }} entry 文件条目。
        */
       function openIgnoreDialog(repo, entry) {
-        const dot = entry.path.lastIndexOf('.')
-        const slash = entry.path.lastIndexOf('/')
         store.setState({
-          ignoreDialog: { repoPath: repo.path, path: entry.path, status: entry.status, canExtension: dot > slash + 1 },
+          ignoreDialog: { repoPath: repo.path, path: entry.path, status: entry.status },
           contextMenu: null,
         })
       }
