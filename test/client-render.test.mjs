@@ -205,6 +205,16 @@ const routes = {
     truncated: false,
     path: 'README.md',
   },
+  // DSH 官方 desktopFiles 的「打开方式」列表（含图标 data URL）。
+  fileApplications: {
+    applications: [
+      { id: 'code.exe', name: 'Visual Studio Code', default: true, icon: 'data:image/png;base64,iVBORw0KGgo=' },
+      { id: 'notepad.exe', name: '记事本', default: false, icon: null },
+    ],
+    desktopAvailable: true,
+    path: 'README.md',
+    absolutePath: 'D:\\repo\\README.md',
+  },
 }
 
 // ------------------------------------------------------------ 假浏览器环境
@@ -875,11 +885,32 @@ walk(tree, (item) => { if (item.props?.['data-on'] === 'true') onDots.push(item)
 assert.equal(onDots.length, 1, '绿点只应出现在选中项')
 controller.closeSettings()
 
-// 右键菜单文字反映当前生效目标，并显式携带偏好
+// 右键菜单：打开方式来自宿主转发的 DSH 官方 desktopFiles 应用列表（含图标）
 controller.openContextMenu(alphaRepoV4(), { path: 'README.md', status: 'M' }, { x: 20, y: 20 })
 tree = main.Component({ ...face })
-assert.ok(textOf(tree).includes('用 VS Code 打开'), '菜单应显示当前生效的编辑器')
+assert.ok(textOf(tree).includes('用 VS Code 打开'), '应用列表未到时按偏好显示打开项')
+await new Promise(resolve => setTimeout(resolve, 0))
+assert.ok(callLog.includes('fileApplications'), '应请求官方应用列表')
+tree = main.Component({ ...face })
+assert.ok(textOf(tree).includes('打开方式'), '菜单应有「打开方式」')
+controller.toggleApplications()
+tree = main.Component({ ...face })
+const appRows = []
+walk(tree, item => {
+  if (typeof item.props?.className === 'string' && item.props.className.includes('dsc-app-item')) appRows.push(item)
+})
+assert.equal(appRows.length, 2, '应列出官方返回的关联应用')
+assert.ok(textOf(appRows[0]).includes('Visual Studio Code'), '应显示应用名')
+assert.ok(appRows[0].props.className.includes('dsc-app-default'), '默认应用应被标记')
+const appIcons = []
+walk(appRows[0], item => { if (item.type === 'img') appIcons.push(item) })
+assert.equal(appIcons.length, 1, '应用行应显示官方图标')
+assert.equal(appIcons[0].props.src, 'data:image/png;base64,iVBORw0KGgo=')
+calls.length = 0
+await controller.openWithApplication(alphaRepoV4(), 'README.md', 'notepad.exe', '记事本')
+assert.equal(calls.find(entry => entry.action === 'openFileInEditor')?.payload.application, 'notepad.exe', '点击应用行应把官方 app id 传给宿主')
 controller.closeContextMenu()
+tree = main.Component({ ...face })
 callLog.length = 0
 calls.length = 0
 await controller.openInEditor(alphaRepoV4(), 'README.md')

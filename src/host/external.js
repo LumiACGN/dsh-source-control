@@ -9,6 +9,7 @@ import { execFile, spawn } from 'node:child_process'
 import { constants } from 'node:fs'
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 
 /** 支持的外部编辑器（按自动模式的优先级）。 */
 export const EDITORS = ['cursor', 'vscode']
@@ -20,33 +21,94 @@ const EDITOR_INFO = {
 }
 
 /**
- * 启动一个程序，只在启动失败时返回 false（GUI 程序的退出码不可作为成败依据）。
+ * 给 GUI 子进程准备干净的环境。
+ *
+ * DSH 宿主环境里可能带 `ELECTRON_RUN_AS_NODE=1`：VS Code / Cursor 本身是 Electron
+ * 应用，继承后会被当成纯 Node 跑、瞬间退出且不显示窗口，因此必须剔除。
+ * @returns {NodeJS.ProcessEnv} 可用于启动桌面程序的 env。
+ */
+export function guestEnvironment() {
+  const env = { ...process.env }
+  for (const key of ['ELECTRON_RUN_AS_NODE', 'ELECTRON_NO_ATTACH_CONSOLE', 'ELECTRON_RUN_AS_NODE_ORIGINAL_PATH', 'NODE_OPTIONS', 'NODE_PATH']) {
+    delete env[key]
+  }
+  return env
+}
+
+/**
+ * 把 Windows 路径转成 Explorer 能吃的目标串。
+ *
+ * 与 DSH 自带的 `@deepseek-ai/dsh-native-command` 同一套算法：Explorer 会把裸路径里的
+ * 逗号、等号当分隔符解析，直接喂 `D:\a\b` 只会打开「此电脑」，所以必须先转成 `file:///`
+ * URI 并转义 `,` `=`；非 ASCII 字符则还原成字面量（Explorer 处理百分号转义的中文会出错）。
+ * @param {string} windowsPath 已规范化的 Windows 绝对路径。
+ * @returns {string} Explorer 的目标串。
+ */
+export function explorerTarget(windowsPath) {
+  const href = pathToFileURL(windowsPath, { windows: true }).href
+  return href
+    .replace(/(?:%[89A-F][0-9A-F])+/gi, escaped => decodeURIComponent(escaped))
+    .replaceAll(',', '%2C')
+    .replaceAll('=', '%3D')
+}
+
+/**
+ * 启动一个桌面程序。
+ *
+ * GUI 程序不会常驻在父进程的 stdio 上：这里等约 1.2 秒——期间收到 `error` 事件，
+ * 或对方以非零码退出，都算失败；其余情况视为已启动。`explorer.exe /select` 正常
+ * 打开也会返回退出码 1，调用方可传 `ignoreExitCode` 跳过该判断。
  * @param {string} command 可执行文件。
  * @param {string[]} args 参数数组。
- * @param {{ verbatim?: boolean }} [options] Windows 下是否原样传递参数串。
- * @returns {Promise<boolean>} 是否成功启动。
+ * @param {{ hide?: boolean, ignoreExitCode?: boolean, waitMs?: number }} [options] 选项。
+ * @returns {Promise<{ ok: boolean, reason?: string }>} 启动结果。
  */
 function launch(command, args, options = {}) {
   return new Promise((resolve) => {
     let settled = false
-    const finish = value => {
+    let stderr = ''
+    const finish = result => {
       if (settled) return
       settled = true
-      resolve(value)
+      clearTimeout(timer)
+      try {
+        child.stderr?.destroy()
+        child.unref()
+      } catch {
+        // 已经退出时 unref 可能抛错，忽略。
+      }
+      resolve(result)
     }
+    let child
+    let timer
     try {
-      const child = spawn(command, args, {
-        windowsHide: true,
-        windowsVerbatimArguments: options.verbatim === true,
+      child = spawn(command, args, {
+        // SW_HIDE 会连资源管理器的文件夹窗口一起隐藏，只有编辑器能用。
+        windowsHide: options.hide !== false,
         detached: true,
-        stdio: 'ignore',
+        stdio: ['ignore', 'ignore', 'pipe'],
+        env: guestEnvironment(),
       })
-      child.on('error', () => finish(false))
-      child.on('spawn', () => finish(true))
-      child.unref()
-    } catch {
-      finish(false)
+    } catch (error) {
+      resolve({ ok: false, reason: error instanceof Error ? error.message : String(error) })
+      return
     }
+    child.stderr?.setEncoding('utf8')
+    child.stderr?.on('data', (chunk) => { stderr += chunk })
+    child.on('error', (error) => finish({ ok: false, reason: error.message }))
+    child.on('exit', (code) => {
+      if (options.ignoreExitCode === true) {
+        finish({ ok: true })
+        return
+      }
+      if (code === 0 || code === null) {
+        finish({ ok: true })
+        return
+      }
+      finish({ ok: false, reason: (stderr.trim() === '' ? `退出码 ${code}` : stderr.trim()).slice(0, 300) })
+    })
+    // 仍在运行说明窗口已经起来了；不等它退出。
+    timer = setTimeout(() => finish({ ok: true }), options.waitMs ?? 1200)
   })
 }
 
@@ -153,6 +215,8 @@ export async function detectEditors(env = process.env) {
  */
 async function electronShell() {
   if (process.versions.electron === undefined) return null
+  // 只有 Electron 主进程里 shell 才真正生效；utility / renderer 进程里调用会静默无效。
+  if (process.type !== undefined && process.type !== 'browser') return null
   try {
     const module = await import('electron')
     if (typeof module?.shell?.showItemInFolder === 'function') return module.shell
@@ -178,12 +242,26 @@ async function electronShell() {
 async function openDirectory(directory) {
   const shell = await electronShell()
   if (shell !== null && typeof shell.openPath === 'function') {
-    const failure = await shell.openPath(directory)
+    const failure = await shell.openPath(directory).catch(() => 'shell 调用失败')
     if (failure === '') return true
   }
-  if (process.platform === 'win32') return launch('explorer.exe', [path.win32.resolve(directory)])
-  if (process.platform === 'darwin') return launch('open', [directory])
-  return launch('xdg-open', [directory])
+  if (process.platform === 'win32') {
+    return (await explorerLaunch([explorerTarget(path.win32.resolve(directory))])).ok
+  }
+  if (process.platform === 'darwin') return (await launch('open', [directory])).ok
+  return (await launch('xdg-open', [directory])).ok
+}
+
+/**
+ * 交给资源管理器处理一个目标（URI 或 `/select,` + URI）。
+ *
+ * 资源管理器把请求转交给已运行的 shell 进程后自身以退出码 1 结束，这是正常交接，
+ * 不能当失败；同时不能给它 SW_HIDE，否则文件夹窗口也被隐藏。
+ * @param {string[]} args 参数数组。
+ * @returns {Promise<{ ok: boolean, reason?: string }>} 结果。
+ */
+function explorerLaunch(args) {
+  return launch('explorer.exe', args, { hide: false, ignoreExitCode: true })
 }
 
 /**
@@ -208,16 +286,19 @@ export async function revealPath(absolutePath) {
     return { ok: true, via: 'electron' }
   }
   if (process.platform === 'win32') {
-    // explorer.exe 正常打开时也常返回退出码 1，因此只看 spawn 是否成功。
-    const started = await launch('explorer.exe', [`/select,${target}`], { verbatim: true })
-    return started ? { ok: true, via: 'explorer' } : { ok: false, via: 'explorer', reason: '无法启动 explorer.exe' }
+    // `/select,` 与目标必须分成两个参数，目标用 file URI（裸路径会被解析成「此电脑」）。
+    const started = await explorerLaunch(['/select,', explorerTarget(target)])
+    if (started.ok === true) return { ok: true, via: 'explorer' }
+    return { ok: false, via: 'explorer', reason: `无法启动资源管理器：${started.reason ?? '未知原因'}` }
   }
   if (process.platform === 'darwin') {
     const started = await launch('open', ['-R', target])
-    return started ? { ok: true, via: 'open' } : { ok: false, via: 'open', reason: '无法启动 open -R' }
+    if (started.ok === true) return { ok: true, via: 'open' }
+    return { ok: false, via: 'open', reason: `无法启动访达：${started.reason ?? '未知原因'}` }
   }
   const started = await launch('xdg-open', [path.dirname(target)])
-  return started ? { ok: true, via: 'xdg-open' } : { ok: false, via: 'xdg-open', reason: '无法启动 xdg-open' }
+  if (started.ok === true) return { ok: true, via: 'xdg-open' }
+  return { ok: false, via: 'xdg-open', reason: `无法启动文件管理器：${started.reason ?? '未知原因'}` }
 }
 
 /**
@@ -228,12 +309,14 @@ export async function revealPath(absolutePath) {
 export async function openWithSystem(absolutePath) {
   const shell = await electronShell()
   if (shell !== null && typeof shell.openPath === 'function') {
-    const failure = await shell.openPath(absolutePath)
+    const failure = await shell.openPath(absolutePath).catch(() => 'shell 调用失败')
     if (failure === '') return true
   }
-  if (process.platform === 'win32') return launch('explorer.exe', [path.win32.resolve(absolutePath)])
-  if (process.platform === 'darwin') return launch('open', [absolutePath])
-  return launch('xdg-open', [absolutePath])
+  if (process.platform === 'win32') {
+    return (await explorerLaunch([explorerTarget(path.win32.resolve(absolutePath))])).ok
+  }
+  if (process.platform === 'darwin') return (await launch('open', [absolutePath])).ok
+  return (await launch('xdg-open', [absolutePath])).ok
 }
 
 /**
@@ -256,7 +339,7 @@ export async function openInEditor(absolutePath, preference) {
     for (const id of EDITORS) {
       const executable = detected[id]
       if (executable === null || executable === undefined) continue
-      if (await launch(executable, [absolutePath])) return { used: id, executable }
+      if ((await launch(executable, [absolutePath])).ok === true) return { used: id, executable }
     }
     const opened = await openWithSystem(absolutePath)
     if (opened !== true) throw new Error('没有检测到 Cursor / VS Code，且无法用系统默认程序打开该文件')
@@ -270,8 +353,9 @@ export async function openInEditor(absolutePath, preference) {
     error.code = 'editor-not-found'
     throw error
   }
-  if (!(await launch(executable, [absolutePath]))) {
-    const error = new Error(`启动 ${info.label} 失败：${executable}`)
+  const started = await launch(executable, [absolutePath])
+  if (started.ok !== true) {
+    const error = new Error(`启动 ${info.label} 失败：${executable}（${started.reason ?? '未知原因'}）`)
     error.code = 'editor-launch-failed'
     throw error
   }

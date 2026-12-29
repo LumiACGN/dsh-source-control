@@ -141,11 +141,16 @@ window.__ModuleLoader__.load({
         editorOpened: 'Opened with {editor}',
         editorAuto: 'Automatic (Cursor or VS Code first)',
         editorSystem: 'System default',
+        desktopOfficial: 'Reveal and Open with use the DSH desktop service (same as the built-in file menu).',
+        desktopBuiltin: 'The DSH desktop service is unavailable here, so the built-in opener is used.',
         editorCursor: 'Cursor',
         editorCode: 'VS Code',
         openWithCursor: 'Open with Cursor',
         openWithVSCode: 'Open with VS Code',
         openWithSystem: 'Open with the system default app',
+        openWith: 'Open with',
+        openWithLoading: 'Reading the app list…',
+        openWithEmpty: 'No associated app found',
         externalTools: 'External tools',
         editorPreference: 'Editor preference',
         editorsDetected: 'Detected: {list}',
@@ -325,11 +330,16 @@ window.__ModuleLoader__.load({
         editorOpened: '已用 {editor} 打开',
         editorAuto: '自动（优先 Cursor / VS Code）',
         editorSystem: '系统默认',
+        desktopOfficial: '「在文件夹显示」与「打开方式」使用 DSH 官方桌面服务（与内置文件菜单一致）。',
+        desktopBuiltin: '当前宿主没有 DSH 官方桌面服务，改用内置实现。',
         editorCursor: 'Cursor',
         editorCode: 'VS Code',
         openWithCursor: '用 Cursor 打开',
         openWithVSCode: '用 VS Code 打开',
         openWithSystem: '用系统默认程序打开',
+        openWith: '打开方式',
+        openWithLoading: '正在读取应用列表…',
+        openWithEmpty: '没有找到关联的应用',
         externalTools: '外部工具',
         editorPreference: '编辑器偏好',
         editorsDetected: '已检测：{list}',
@@ -1058,6 +1068,8 @@ window.__ModuleLoader__.load({
             pullStrategy: data?.pullStrategy === 'merge' ? 'merge' : 'rebase',
             editor: typeof data?.editor === 'string' ? data.editor : 'auto',
             editors: data?.editors !== null && typeof data?.editors === 'object' ? data.editors : {},
+            // 宿主是否提供 DSH 官方的桌面打开服务（定位/打开方式优先走它）。
+            desktopService: data?.desktop === true,
             hasModel: data?.hasModel === true,
             pollMs: typeof data?.limits?.pollIntervalMs === 'number' ? data.limits.pollIntervalMs : 20_000,
             storePath: typeof data?.store === 'string' ? data.store : '',
@@ -2005,6 +2017,42 @@ window.__ModuleLoader__.load({
       }
 
       /**
+       * 用系统里的某个应用打开文件（来自 DSH 官方 desktopFiles 的应用列表）。
+       * @param {object} repo 仓库。
+       * @param {string} relativePath 相对路径。
+       * @param {string} application 官方应用 id。
+       * @param {string} name 应用显示名。
+       */
+      async function openWithApplication(repo, relativePath, application, name) {
+        try {
+          await call('openFileInEditor', { repo: repo.path, path: relativePath, application })
+          toast('success', runtime.t('editorOpened', { editor: name }))
+        } catch (error) {
+          toast('error', error instanceof Error ? error.message : String(error))
+        }
+      }
+
+      /**
+       * 读取某个文件的「打开方式」列表（宿主转发 DSH 官方 desktopFiles）。
+       * @param {object} repo 仓库。
+       * @param {string} relativePath 相对路径。
+       */
+      async function loadApplications(repo, relativePath) {
+        const same = menu => menu !== null && menu.repoPath === repo.path && menu.path === relativePath
+        try {
+          const result = await call('fileApplications', { repo: repo.path, path: relativePath })
+          const current = store.getState().contextMenu
+          if (!same(current)) return
+          const list = Array.isArray(result?.applications) ? result.applications : []
+          store.setState({ contextMenu: { ...current, applications: list } })
+        } catch {
+          const current = store.getState().contextMenu
+          if (!same(current)) return
+          store.setState({ contextMenu: { ...current, applications: [] } })
+        }
+      }
+
+      /**
        * 打开文件行右键菜单。
        * @param {object} repo 仓库。
        * @param {{ path: string, status: string }} entry 文件条目。
@@ -2012,9 +2060,25 @@ window.__ModuleLoader__.load({
        */
       function openContextMenu(repo, entry, position) {
         store.setState({
-          contextMenu: { repoPath: repo.path, path: entry.path, status: entry.status, x: position.x, y: position.y },
+          contextMenu: {
+            repoPath: repo.path,
+            path: entry.path,
+            status: entry.status,
+            x: position.x,
+            y: position.y,
+            applications: null,
+            applicationsOpen: false,
+          },
           menu: null,
         })
+        void loadApplications(repo, entry.path)
+      }
+
+      /** 展开/收起右键菜单里的「打开方式」列表。 */
+      function toggleApplications() {
+        const current = store.getState().contextMenu
+        if (current === null) return
+        store.setState({ contextMenu: { ...current, applicationsOpen: current.applicationsOpen !== true } })
       }
 
       /** 关闭右键菜单。 */
@@ -2298,7 +2362,9 @@ window.__ModuleLoader__.load({
         copyPath,
         revealFile,
         openInEditor,
+        openWithApplication,
         openContextMenu,
+        toggleApplications,
         closeContextMenu,
         openIgnoreDialog,
         closeIgnoreDialog,
@@ -2506,6 +2572,16 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
 .dsc-menu.dsc-menu-right{left:auto;right:0}
 .dsc-menu-item{display:flex;align-items:center;gap:7px;width:100%;padding:5px 8px;border:0;border-radius:5px;background:transparent;color:var(--dsc-text);font:inherit;font-size:11.5px;text-align:left;cursor:pointer}
 .dsc-menu-item:hover{background:var(--dsc-hover)}
+.dsc-menu-group-text{flex:1;min-width:0}
+.dsc-menu-caret{flex:none;color:var(--dsc-faint);font-size:10px;line-height:1}
+.dsc-app-list{max-height:236px;overflow-y:auto;margin:2px 0 2px;padding:2px 0 2px 6px;border-left:1px solid var(--dsc-border)}
+.dsc-app-item{padding:4px 8px}
+.dsc-app-item.dsc-app-default{font-weight:600}
+.dsc-app-icon{flex:none;width:16px;height:16px;display:inline-flex;align-items:center;justify-content:center}
+.dsc-app-icon img{width:16px;height:16px;object-fit:contain;border-radius:2px}
+.dsc-app-icon-fallback{width:11px;height:11px;border-radius:2px;background:var(--dsc-border-strong)}
+.dsc-app-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dsc-app-hint{padding:4px 8px;color:var(--dsc-faint);font-size:11px}
 .dsc-menu-sep{height:1px;margin:4px 2px;background:var(--dsc-border)}
 .dsc-group{margin-top:6px}
 .dsc-group-head{display:flex;align-items:center;gap:6px;height:22px;padding:0 4px;color:var(--dsc-dim);font-size:11px;font-weight:600}
@@ -3554,6 +3630,29 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
         },
       }, label.icon ?? null, label.text)
 
+      // 「打开方式」直接读 DSH 官方 desktopFiles 的应用列表（含图标），与官方菜单一致。
+      const applications = Array.isArray(menu.applications) ? menu.applications : []
+      const applicationsOpen = menu.applicationsOpen === true
+      const applicationRow = app => h('button', {
+        key: `app-${app.id}`,
+        type: 'button',
+        className: `dsc-menu-item dsc-app-item${app.default === true ? ' dsc-app-default' : ''}`,
+        onClick: event => {
+          event.stopPropagation()
+          controller.closeContextMenu()
+          void controller.openWithApplication(repo, menu.path, app.id, app.name)
+        },
+      },
+        h('span', { key: 'icon', className: 'dsc-app-icon', 'aria-hidden': true },
+          app.icon === null ? h('span', { className: 'dsc-app-icon-fallback' }) : h('img', { src: app.icon, alt: '' })),
+        h('span', { key: 'name', className: 'dsc-app-name' }, app.name))
+      const applicationsPanel = !applicationsOpen ? null : h('div', { key: 'apps', className: 'dsc-app-list' },
+        menu.applications === null
+          ? h('div', { className: 'dsc-app-hint' }, t('openWithLoading'))
+          : (applications.length === 0
+            ? h('div', { className: 'dsc-app-hint' }, t('openWithEmpty'))
+            : applications.map(applicationRow)))
+
       return h('div', {
         ref,
         className: 'dsc-context-menu',
@@ -3565,7 +3664,23 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
         item('absolute', { text: t('copyAbsolutePath'), run: () => { void controller.copyPath(repo, menu.path, true) } }),
         h('div', { key: 'sep-1', className: 'dsc-menu-sep' }),
         item('reveal', { text: t('revealInFolder'), run: () => { void controller.revealFile(repo, menu.path) } }),
-        item('editor', { text: editorText, run: () => { void controller.openInEditor(repo, menu.path) } }),
+        h('button', {
+          key: 'open-with',
+          type: 'button',
+          className: 'dsc-menu-item dsc-menu-group',
+          'aria-expanded': applicationsOpen,
+          onClick: event => {
+            event.stopPropagation()
+            controller.toggleApplications()
+          },
+        },
+          h('span', { key: 'text', className: 'dsc-menu-group-text' }, t('openWith')),
+          h('span', { key: 'caret', className: 'dsc-menu-caret' }, applicationsOpen ? '▾' : '▸')),
+        applicationsPanel,
+        // 系统应用列表拿不到时，保留按偏好直接打开的那一项。
+        applications.length === 0
+          ? item('editor', { text: editorText, run: () => { void controller.openInEditor(repo, menu.path) } })
+          : null,
         h('div', { key: 'sep-2', className: 'dsc-menu-sep' }),
         item('ignore', { text: t('addToGitignore'), run: () => controller.openIgnoreDialog(repo, entry) }))
     }
@@ -3631,6 +3746,7 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
             }),
             h('span', { key: 'label', className: 'dsc-radio-label' }, label)))),
           h('div', { className: 'dsc-note' }, detected.length === 0 ? t('editorsNone') : t('editorsDetected', { list: detected.join(', ') })),
+          h('div', { className: 'dsc-note' }, t(state.desktopService === true ? 'desktopOfficial' : 'desktopBuiltin')),
           h('div', { className: 'dsc-modal-actions' },
             h('button', { type: 'button', className: 'dsc-btn', onClick: () => controller.closeSettings() }, t('close')))))
     }

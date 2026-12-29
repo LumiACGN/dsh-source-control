@@ -27,8 +27,9 @@
 - **撤销上次提交**：`...` 菜单里的「撤销上次提交」二次确认后执行 `git reset --soft HEAD~1`，改动完整保留在暂存区；`ahead = 0`（可能已推送）时确认框额外提醒不要随意强推共享分支；只有一条初始提交时给出明确中文错误。
 - **行数统计**：每个文件行在状态字母前显示 `N+` / `M-`（绿色新增、红色删除），数据来自一次 `git diff --numstat` + `git diff --cached --numstat`，不逐文件跑 diff；未跟踪文本文件（≤1MB 且非二进制）会统计新增行数，二进制文件不显示数字。
 - **Hunk 与行级暂存**：工作区 / 已暂存的文本 Diff 里，每个 `@@` 代码块右侧可「暂存此块」「丢弃此块」（丢弃二次确认）或「取消暂存此块」；点击变更行的行号槽可选中单行，按住 Shift 连选，Diff 顶部出现「暂存/取消暂存选中行（N）」与「清空选择」。补丁在宿主端按原始 Diff 构造（保留行尾空白、CRLF 与 `\ No newline` 标记）并通过 stdin 交给 `git apply --recount [-–unidiff-zero]`，提交历史、储藏预览、未跟踪与二进制文件保持只读。
-- **文件行右键菜单**：复制相对/绝对路径、在资源管理器中定位、用外部编辑器打开、加入 `.gitignore`（可选忽略此文件或该扩展名，已跟踪文件会提示需先 `git rm --cached`；规则去重、保留原换行风格）。菜单里会直接写出当前生效目标（「用 VS Code 打开」「用 Cursor 打开」「用系统默认程序打开」）；编辑器偏好在顶部「外部工具」里切换（`auto` / `cursor` / `vscode` / `system`），选中项用高亮边框 + 绿点单独标记。**明确选了某个编辑器却找不到或启动失败时会直接报错，不会静默回退**到别的编辑器或系统默认程序。
-- **定位实现**：宿主运行在 Electron 主进程时优先用 `shell.showItemInFolder`；退化为 `explorer.exe /select,<abs>`（`spawn` + `windowsVerbatimArguments` + `detached`，退出码 1 不算失败）、macOS `open -R`、Linux `xdg-open`；目标已删除时改为打开其父目录。
+- **文件行右键菜单**：复制相对/绝对路径、在文件夹显示、打开方式、加入 `.gitignore`（可选忽略此文件或该扩展名，已跟踪文件会提示需先 `git rm --cached`；规则去重、保留原换行风格）。
+- **直接复用 DSH 桌面服务**：定位与打开优先调用宿主自带的 `desktopFiles` 服务（`@deepseek-ai/dsh-api-workspace-files` → `native-command`），与 DSH 内置文件菜单同一实现；「打开方式」列表（应用名 + 官方图标、默认应用加粗）也来自该服务，所以记事本 / Word / Excel 等关联程序一并可用。服务不可用时退回内置实现，编辑器偏好（`auto` / `cursor` / `vscode` / `system`）仍可切换；**明确选了某个编辑器却找不到或启动失败会直接报错，不会静默回退**。
+- **内置兜底实现**：Electron 主进程里用 `shell.showItemInFolder`；否则 Windows 按官方算法把路径转成 `file:///` URI（转义 `,` `=`、保留中文）后 `explorer.exe ['/select,', target]`，**不能加 `SW_HIDE`**（否则文件夹窗口一起被隐藏），退出码 1 视为已交接；macOS `open -R`、Linux `xdg-open`；目标已删除时打开父目录。启动外部程序前会剔除 `ELECTRON_RUN_AS_NODE` 等变量，否则 VS Code / Cursor 会被当成 Node 直接退出。
 - **文件类型图标**：内置内联 SVG（零网络依赖、14px），按文件名优先、扩展名次之匹配 php / js / ts / vue / html / css / py / go / java / sql / sh / json / yml / toml / xml / md / 图片 / Dockerfile / lock 文件等，左侧列表与右侧 Diff 头部共用。
 - **静默自动刷新**：窗口 `focus` 与页面 `visibilitychange` 触发一次静默刷新，4 秒节流防抖，不闪 loading。
 - **提交**：自适应高度输入框（默认 2 行，随内容增高，最多 5 行后内部滚动；`resize:none`、行高 18px、上下 padding 7px，文字不会被边框裁切），占位 `消息(Ctrl+Enter 在"<分支>"提交)`，`Ctrl/Cmd+Enter` 直接提交；主按钮「提交和同步」，下拉可切换仅提交 / 提交并推送 / 提交（修正 Amend）/ 拉取 / 推送 / 同步；未暂存任何文件就提交会先确认「暂存全部更改并提交」。
@@ -128,7 +129,7 @@ git clone https://github.com/LumiACGN/dsh-source-control.git
 | 撤销提交 | `git reset --soft HEAD~1`（执行前 `rev-parse --verify HEAD~1` 兜底） |
 | 行数统计 | `git diff --numstat -z` / `git diff --cached --numstat -z` |
 | Hunk / 行级 | `git apply --cached --recount -`、`--cached --reverse`、`--reverse`（丢弃）、行级追加 `--unidiff-zero`（补丁经 stdin） |
-| 定位 / 打开 | Electron `shell.showItemInFolder`，否则 `explorer.exe /select,<abs>`（退出码 1 视为成功）、`open -R`、`xdg-open`；编辑器白名单 Cursor / VS Code（显式指定时找不到即报错，不回退） |
+| 定位 / 打开 | 优先宿主 `desktopFiles` 服务（与 DSH 内置菜单同一实现）；兜底 Electron `shell.showItemInFolder` 或 `explorer.exe ['/select,', 'file:///…']`（退出码 1 视为交接）、`open -R`、`xdg-open` |
 
 提交哈希统一按 `/^[0-9a-f]{7,40}$/i` 校验，文件路径经工作区边界校验后放在 `--` 之后，全部以参数数组执行；变基进行中禁止切换分支与撤销提交。
 

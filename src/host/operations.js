@@ -11,7 +11,8 @@ import fs from 'node:fs/promises'
 
 import { mapLimit } from './concurrency.js'
 import { buildFileDiff } from './diff.js'
-import { addIgnoreRule, detectEditors, openInEditor, revealPath } from './external.js'
+import { createDesktopBridge } from './desktop.js'
+import { addIgnoreRule, detectEditors, openInEditor } from './external.js'
 import { GitError } from './git.js'
 import { ALL_SCOPES, pathKey } from './directories.js'
 import { assertBranchName, readBranches, readCommitFileDiff, readCommitFiles, readHistory } from './history.js'
@@ -31,6 +32,9 @@ const MODEL_DIFF_LIMIT = 40_000
  * @returns {Record<string, Function>} 操作表。
  */
 export function createOperations({ ctx, git, scope, directories, preferences, generator, config }) {
+  // 桌面打开/定位优先走 DSH 自带的 desktopFiles 服务（与官方菜单同一实现）。
+  const desktop = createDesktopBridge(ctx)
+
   /**
    * 解析并校验仓库路径。
    * @param {{ repo?: unknown }} input 请求参数。
@@ -176,6 +180,8 @@ export function createOperations({ ctx, git, scope, directories, preferences, ge
         pullStrategy: await preferences.getPullStrategy(),
         editor: await preferences.getEditor(),
         editors: await detectEditors(),
+        // DSH 自带的桌面打开服务（官方「在文件夹显示 / 打开方式」那套）是否可用。
+        desktop: desktop.available(),
         hasModel: ctx.get('llm') !== undefined,
         limits: { maxDiffChars: config.messageMaxDiffChars, pollIntervalMs: config.pollIntervalMs, maxScanDepth: config.maxScanDepth },
         store: directories.storePath(),
@@ -367,7 +373,7 @@ export function createOperations({ ctx, git, scope, directories, preferences, ge
     async revealFile(input) {
       const repository = await locate(input)
       const file = await scope.resolveRepositoryPath(repository, input.path)
-      const result = await revealPath(file.absolute)
+      const result = await desktop.reveal(file.absolute)
       if (result.ok !== true) {
         throw new GitError(
           `无法在文件管理器中定位：${result.reason ?? '未知原因'}（${file.absolute}）`,
@@ -378,8 +384,28 @@ export function createOperations({ ctx, git, scope, directories, preferences, ge
     },
 
     /**
-     * 用外部编辑器打开文件（白名单，找不到时回退系统默认程序）。
+     * 列出该文件在系统里的「打开方式」（DSH 官方 desktopFiles 的应用列表，含图标）。
      * @param {{ repo?: unknown, path?: unknown }} input 请求参数。
+     * @returns {Promise<object>} 应用列表与桌面服务可用性。
+     */
+    async fileApplications(input) {
+      const repository = await locate(input)
+      const file = await scope.resolveRepositoryPath(repository, input.path)
+      const applications = await desktop.applications(file.absolute)
+      return {
+        applications,
+        desktopAvailable: desktop.available(),
+        path: file.relative,
+        absolutePath: file.absolute,
+      }
+    },
+
+    /**
+     * 用外部编辑器打开文件。
+     *
+     * 传入官方 `application` id 时直接交给系统关联；`system` 偏好同样走系统默认程序；
+     * 指定 Cursor / VS Code 时用本插件的白名单解析，找不到就报错、绝不静默回退。
+     * @param {{ repo?: unknown, path?: unknown, editor?: unknown, application?: unknown }} input 请求参数。
      * @returns {Promise<object>} 执行结果。
      */
     async openFileInEditor(input) {
@@ -387,10 +413,20 @@ export function createOperations({ ctx, git, scope, directories, preferences, ge
       const file = await scope.resolveRepositoryPath(repository, input.path)
       // 前端每次调用都显式带上当前偏好；缺省时才回落到持久化值，避免用旧缓存。
       const stored = await preferences.getEditor()
+      const application = typeof input.application === 'string' && input.application !== '' ? input.application : null
+      if (application !== null) {
+        const result = await desktop.open(file.absolute, application)
+        return { ...result, preference: 'system', application, path: file.relative, absolutePath: file.absolute }
+      }
       const requested = typeof input.editor === 'string' && EDITOR_PREFERENCES.includes(input.editor)
         ? input.editor
         : stored
       try {
+        // `system` 交给 DSH 官方实现，行为与「用系统默认程序打开」一致。
+        if (requested === 'system' && desktop.available()) {
+          const result = await desktop.open(file.absolute)
+          return { ...result, preference: requested, path: file.relative, absolutePath: file.absolute }
+        }
         const result = await openInEditor(file.absolute, requested)
         return { ...result, preference: requested, path: file.relative, absolutePath: file.absolute }
       } catch (error) {

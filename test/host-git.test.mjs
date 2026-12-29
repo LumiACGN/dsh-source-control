@@ -773,6 +773,77 @@ assert.match(undoUnavailable.message, /只有一条初始提交/)
   const badReveal = await revealPath(path.join(root, 'a"b.txt'))
   assert.equal(badReveal.ok, false)
   assert.match(badReveal.reason, /不允许的字符/)
+
+  // 启动 GUI 子进程前必须剔除 Electron 专有变量（否则 VS Code / Cursor 会被当成 Node 跑）
+  const { guestEnvironment } = await import('../src/host/external.js')
+  const savedFlag = process.env.ELECTRON_RUN_AS_NODE
+  process.env.ELECTRON_RUN_AS_NODE = '1'
+  process.env.NODE_OPTIONS = '--trace-warnings'
+  process.env.SOURCE_CONTROL_KEEP = '1'
+  const guest = guestEnvironment()
+  delete process.env.SOURCE_CONTROL_KEEP
+  if (savedFlag === undefined) delete process.env.ELECTRON_RUN_AS_NODE
+  else process.env.ELECTRON_RUN_AS_NODE = savedFlag
+  delete process.env.NODE_OPTIONS
+  assert.equal('ELECTRON_RUN_AS_NODE' in guest, false, '应剔除 ELECTRON_RUN_AS_NODE')
+  assert.equal('NODE_OPTIONS' in guest, false, '应剔除 NODE_OPTIONS')
+  assert.equal(guest.SOURCE_CONTROL_KEEP, '1', '其余环境变量应原样保留')
+
+  // 启动失败必须报错（不能把“已 spawn”当成“已打开窗口”）
+  const missingExe = path.join(root, 'no-such-editor-binary.exe')
+  const execFile = await import('node:child_process')
+  const failed = await new Promise((resolve) => {
+    const child = execFile.spawn(missingExe, [], { stdio: 'ignore' })
+    child.on('error', () => resolve(true))
+    child.on('spawn', () => resolve(false))
+  })
+  assert.equal(failed, true, '不存在的可执行文件应触发 error 事件')
+
+  // 定位目标：与 DSH 自带实现同算法——file URI，且把 , = 转义，非 ASCII 还原为字面量
+  const { explorerTarget } = await import('../src/host/external.js')
+  assert.equal(explorerTarget('D:\\a b\\note.txt'), 'file:///D:/a%20b/note.txt')
+  assert.equal(explorerTarget('D:\\a,b\\c=d.txt'), 'file:///D:/a%2Cb/c%3Dd.txt')
+  assert.equal(explorerTarget('D:\\项目\\说明.md'), 'file:///D:/项目/说明.md', '中文路径应保持字面量')
+  assert.equal(explorerTarget('C:\\Users\\x\\#1.txt'), 'file:///C:/Users/x/%231.txt')
+
+  // 桌面打开桥：有 DSH 官方 desktopFiles 服务时必须走官方实现
+  const { createDesktopBridge } = await import('../src/host/desktop.js')
+  const bridgeCalls = []
+  const desktopService = {
+    canOpen: () => true,
+    async open(request) {
+      bridgeCalls.push(request)
+      return { opened: true }
+    },
+    async applications() {
+      return [
+        { id: 'code.exe', name: 'Visual Studio Code', default: true, icon: 'data:image/png;base64,AAA' },
+        { id: 'notepad.exe', name: '记事本', default: false, icon: null },
+      ]
+    },
+  }
+  const bridge = createDesktopBridge({ get: name => (name === 'desktopFiles' ? desktopService : undefined) })
+  assert.equal(bridge.available(), true)
+  assert.deepEqual(await bridge.reveal('D:\\repo\\README.md'), { ok: true, via: 'desktop' })
+  assert.deepEqual(bridgeCalls.at(-1), { path: 'D:\\repo\\README.md', action: 'reveal' }, '定位应交给官方服务')
+  const apps = await bridge.applications('D:\\repo\\README.md')
+  assert.deepEqual(apps[0], { id: 'code.exe', name: 'Visual Studio Code', default: true, icon: 'data:image/png;base64,AAA' })
+  assert.equal(apps[1].icon, null, '没有图标的应用应归一为 null')
+  await bridge.open('D:\\repo\\README.md', 'notepad.exe')
+  assert.deepEqual(bridgeCalls.at(-1), { path: 'D:\\repo\\README.md', application: 'notepad.exe' }, '指定应用应带上官方 id')
+  await bridge.open('D:\\repo\\README.md')
+  assert.deepEqual(bridgeCalls.at(-1), { path: 'D:\\repo\\README.md' }, '不指定应用时走系统默认')
+  const refusing = createDesktopBridge({
+    get: () => ({ canOpen: () => true, open: async () => ({ opened: false }) }),
+  })
+  await assert.rejects(() => refusing.open('D:\\repo\\README.md'), /系统无法打开该文件/)
+
+  // 没有官方服务时退回本插件实现
+  const bare = createDesktopBridge({ get: () => undefined })
+  assert.equal(bare.available(), false)
+  assert.deepEqual(await bare.applications('D:\\repo\\README.md'), [])
+  const fallbackReveal = await bare.reveal(path.join(root, 'a"b.txt'))
+  assert.equal(fallbackReveal.ok, false, '回退实现仍应拒绝非法字符')
 }
 
 console.log('host-git.test.mjs 通过（临时目录 %s）', root)
