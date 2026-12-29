@@ -58,7 +58,7 @@ git clone https://github.com/LumiACGN/dsh-source-control.git
 
 1. 打开 DSH 的 **插件（Plugins）** 页面；
 2. 选择 **添加插件 / Add plugin**，指向本目录（含 `package.json` 的目录）；
-3. 安装后启用 `dsh-source-control`，刷新页面即可看到侧边栏入口。
+3. 安装后启用 `@lumiacgn/dsh-source-control`，刷新页面即可看到侧边栏入口。
 
 命令行等价做法：把本目录加入 profile bundle 列表（由插件页 / `plugin_manager` 写入）。
 
@@ -98,7 +98,7 @@ git clone https://github.com/LumiACGN/dsh-source-control.git
 
 ```yaml
 - id: source-control
-  name: dsh-source-control
+  name: "@lumiacgn/dsh-source-control"
   config:
     maxScanDepth: 2
     messageMaxDiffChars: 12000

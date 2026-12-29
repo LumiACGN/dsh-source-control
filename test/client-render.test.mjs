@@ -278,7 +278,9 @@ const run = new Function(
 )
 run(fakeWindow, fakeDocument, fakeFetch, () => 0, () => {}, () => 0, () => {})
 
-assert.equal(captured?.id, 'dsh-source-control')
+const pkg = JSON.parse(fs.readFileSync(path.join(packageRoot, 'package.json'), 'utf8'))
+assert.equal(captured?.id, pkg.name)
+assert.equal(captured?.id, '@lumiacgn/dsh-source-control')
 /** 官方 primitives 的替身：记录官方图标/菜单被调用的次数与参数。 */
 const iconLog = []
 const menuLog = []

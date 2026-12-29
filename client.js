@@ -11,7 +11,7 @@
  */
 
 window.__ModuleLoader__.load({
-  id: 'dsh-source-control',
+  id: '@lumiacgn/dsh-source-control',
   factory(require) {
     const React = require('react')
     const h = React.createElement
