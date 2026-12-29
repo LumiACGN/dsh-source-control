@@ -782,6 +782,31 @@ assert.ok(text.includes('+2') && text.includes('-1'), '文件行应显示增删�
 assert.ok(collect(tree, 'className').includes('dsc-count-add'), '新增行数应有专属样式')
 assert.ok(collect(tree, 'className').includes('dsc-count-del'), '删除行数应有专属样式')
 assert.ok(collect(tree, 'className').filter(name => name === 'dsc-ficon').length > 0, '文件行应渲染类型图标')
+const iconKinds = collect(tree, 'data-kind')
+assert.ok(iconKinds.includes('php'), 'php 文件应有专属图标种类')
+assert.ok(iconKinds.includes('markdown'), 'markdown 文件应有专属图标种类')
+assert.ok(new Set(iconKinds).size >= 2, '不同语言不应共用同一个图标')
+assert.ok(text.includes('PHP'), 'php 图标应为字母徽标')
+
+// 树形视图：文件行只显示 basename；平铺列表才补目录前缀
+function rowTextFor(tree, needle) {
+  let found = null
+  walk(tree, (item) => {
+    if (typeof item.props?.className !== 'string' || !item.props.className.startsWith('dsc-file')) return
+    const rowText = textOf(item)
+    if (rowText.includes(needle)) found = rowText
+  })
+  return found
+}
+const treeRow = rowTextFor(tree, 'main-local.php')
+assert.ok(treeRow !== null, '应渲染 main-local.php 行')
+assert.equal(treeRow.includes('common/config/'), false, '树形视图里文件名不应重复目录前缀')
+controller.setView('list')
+tree = main.Component({ ...face })
+const listRow = rowTextFor(tree, 'main-local.php')
+assert.ok(listRow !== null && listRow.includes('common/config/'), '平铺列表应显示相对目录')
+controller.setView('tree')
+tree = main.Component({ ...face })
 let contextRow = null
 walk(tree, (item) => {
   if (item.props?.onContextMenu !== undefined && typeof item.props.className === 'string' && item.props.className.startsWith('dsc-file')) contextRow = item

@@ -702,86 +702,167 @@ window.__ModuleLoader__.load({
       ]),
     }
 
-    /** 文件类型图标的配色（静态色，浅色/深色主题下都清晰）。 */
-    const FILE_COLORS = {
-      php: '#8892bf',
-      js: '#d9b23c',
-      ts: '#4a8ef0',
-      component: '#41b883',
-      markup: '#e06c3c',
-      style: '#4a8ef0',
-      python: '#3f7fbf',
-      go: '#39b6d6',
-      java: '#d0743c',
-      sql: '#d1a54a',
-      shell: '#6aa84f',
-      data: '#d9b23c',
-      yaml: '#cf6679',
-      config: '#8a8f98',
-      doc: '#6f9fd8',
-      image: '#5bbf7a',
-      git: '#e06c3c',
-      docker: '#3f8fe0',
-      lock: '#8a8f98',
-      archive: '#b0894a',
-      default: '#9aa4ae',
+    /** 徽标字体：只用系统无衬线，避免任何外部字体依赖。 */
+    const BADGE_FONT = 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif'
+
+    /**
+     * 生成一个无默认描边的 SVG 外壳（彩色图标自己决定 fill/stroke）。
+     * @param {number} size 边长。
+     * @param {object[]} children 子元素。
+     * @returns {object} SVG。
+     */
+    function rawIcon(size, children) {
+      return h('svg', {
+        width: size,
+        height: size,
+        viewBox: '0 0 16 16',
+        'aria-hidden': true,
+        focusable: 'false',
+        style: { display: 'block' },
+      }, children)
     }
 
-    /** 图标字形：统一 16×16 视图框、只描边不填充，便于任何主题下复用。 */
+    /**
+     * 圆角字母徽标（16×16），不同语言一眼可辨。
+     * @param {number} size 边长。
+     * @param {{ bg: string, fg: string, text: string, fontSize?: number }} style 样式。
+     * @returns {object} SVG。
+     */
+    function badgeIcon(size, style) {
+      return rawIcon(size, [
+        h('rect', { key: 'bg', x: 0.8, y: 0.8, width: 14.4, height: 14.4, rx: 3.2, fill: style.bg }),
+        h('text', {
+          key: 'text',
+          x: 8,
+          y: 8.2,
+          fill: style.fg,
+          'font-size': style.fontSize ?? 6.2,
+          'font-weight': 700,
+          'font-family': BADGE_FONT,
+          'text-anchor': 'middle',
+          'dominant-baseline': 'middle',
+        }, style.text),
+      ])
+    }
+
+    /** 字母徽标配置（色值参考各语言官方色）。 */
+    const FILE_BADGES = {
+      php: { bg: '#777BB4', fg: '#FFFFFF', text: 'PHP', fontSize: 4.6 },
+      js: { bg: '#F7DF1E', fg: '#1A1A1A', text: 'JS', fontSize: 6.4 },
+      ts: { bg: '#3178C6', fg: '#FFFFFF', text: 'TS', fontSize: 6.4 },
+      go: { bg: '#00ADD8', fg: '#FFFFFF', text: 'GO', fontSize: 6.2 },
+      java: { bg: '#E76F00', fg: '#FFFFFF', text: 'JV', fontSize: 5.6 },
+      python: { bg: '#3776AB', fg: '#FFD43B', text: 'PY', fontSize: 6.2 },
+      shell: { bg: '#1F6F3A', fg: '#B7F7C1', text: '>_', fontSize: 6 },
+    }
+
+    /** 彩色图形图标：填充色写死在各图元上，浅色/深色主题都清晰。 */
     const FILE_GLYPHS = {
-      code: size => svgIcon(size, [
-        h('path', { key: 'a', d: 'M5.4 4.6L2.4 8l3 3.4' }),
-        h('path', { key: 'b', d: 'M10.6 4.6L13.6 8l-3 3.4' }),
+      react: size => rawIcon(size, [
+        h('rect', { key: 'bg', x: 0.8, y: 0.8, width: 14.4, height: 14.4, rx: 3.2, fill: '#0B2A33' }),
+        h('g', { key: 'rings', fill: 'none', stroke: '#61DAFB', 'stroke-width': 1.1 },
+          h('ellipse', { cx: 8, cy: 8, rx: 5.6, ry: 2.2 }),
+          h('ellipse', { cx: 8, cy: 8, rx: 5.6, ry: 2.2, transform: 'rotate(60 8 8)' }),
+          h('ellipse', { cx: 8, cy: 8, rx: 5.6, ry: 2.2, transform: 'rotate(120 8 8)' })),
+        h('circle', { key: 'dot', cx: 8, cy: 8, r: 1.3, fill: '#61DAFB' }),
       ]),
-      component: size => svgIcon(size, [
-        h('path', { key: 'a', d: 'M5 4.6L2.4 8 5 11.4' }),
-        h('path', { key: 'b', d: 'M11 4.6L13.6 8 11 11.4' }),
-        h('circle', { key: 'c', cx: 8, cy: 8, r: 1.1 }),
+      vue: size => rawIcon(size, [
+        h('path', { key: 'a', d: 'M1.6 3.2h3.6L8 8.1l2.8-4.9h3.6L8 13.6z', fill: '#42B883' }),
+        h('path', { key: 'b', d: 'M5.2 3.2h2.6L8 5.4l.6-2.2h2.6L8 9.2z', fill: '#35495E' }),
       ]),
-      markup: size => svgIcon(size, [
-        h('path', { key: 'a', d: 'M4.6 4.8L2.2 8l2.4 3.2' }),
-        h('path', { key: 'b', d: 'M11.4 4.8L13.8 8l-2.4 3.2' }),
-        h('path', { key: 'c', d: 'M9.2 3.4L6.8 12.6' }),
+      markup: size => rawIcon(size, [
+        h('g', { key: 'g', fill: 'none', stroke: '#E44D26', 'stroke-width': 1.7, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' },
+          h('path', { d: 'M5.4 4.4L2.2 8l3.2 3.6' }),
+          h('path', { d: 'M10.6 4.4L13.8 8l-3.2 3.6' })),
       ]),
-      style: size => svgIcon(size, [
-        h('path', { key: 'a', d: 'M8 2.4l3.4 5.1a4 4 0 1 1-6.8 0z' }),
+      css: size => rawIcon(size, [
+        h('g', { key: 'g', fill: 'none', stroke: '#2965F1', 'stroke-width': 1.6, 'stroke-linecap': 'round' },
+          h('path', { d: 'M6.3 2.6L4.9 13.4' }),
+          h('path', { d: 'M11.1 2.6L9.7 13.4' }),
+          h('path', { d: 'M2.8 6.2h10.4' }),
+          h('path', { d: 'M2.8 9.8h10.4' })),
       ]),
-      data: size => svgIcon(size, [
-        h('path', { key: 'a', d: 'M6 3.2c-1.6 0-2 .9-2 2.1v1.1c0 1-.5 1.6-1.4 1.6.9 0 1.4.6 1.4 1.6v1.1c0 1.2.4 2.1 2 2.1' }),
-        h('path', { key: 'b', d: 'M10 3.2c1.6 0 2 .9 2 2.1v1.1c0 1 .5 1.6 1.4 1.6-.9 0-1.4.6-1.4 1.6v1.1c0 1.2-.4 2.1-2 2.1' }),
+      scss: size => rawIcon(size, [
+        h('g', { key: 'g', fill: 'none', stroke: '#CD6799', 'stroke-width': 1.6, 'stroke-linecap': 'round' },
+          h('path', { d: 'M6.3 2.6L4.9 13.4' }),
+          h('path', { d: 'M11.1 2.6L9.7 13.4' }),
+          h('path', { d: 'M2.8 6.2h10.4' }),
+          h('path', { d: 'M2.8 9.8h10.4' })),
       ]),
-      doc: size => svgIcon(size, [
-        h('path', { key: 'a', d: 'M4 2.4h5.2L12 5.2v8.4H4z' }),
-        h('path', { key: 'b', d: 'M9 2.6v3h3' }),
-        h('path', { key: 'c', d: 'M6 8.4h4M6 10.6h3' }),
+      json: size => rawIcon(size, [
+        h('g', { key: 'g', fill: 'none', stroke: '#D9A400', 'stroke-width': 1.5, 'stroke-linecap': 'round' },
+          h('path', { d: 'M6 2.6c-1.5 0-1.9.8-1.9 2v1.2c0 .9-.5 1.5-1.3 1.5.8 0 1.3.6 1.3 1.5v1.2c0 1.2.4 2 1.9 2' }),
+          h('path', { d: 'M10 2.6c1.5 0 1.9.8 1.9 2v1.2c0 .9.5 1.5 1.3 1.5-.8 0-1.3.6-1.3 1.5v1.2c0 1.2-.4 2-1.9 2' })),
       ]),
-      image: size => svgIcon(size, [
-        h('rect', { key: 'a', x: 2.4, y: 3.4, width: 11.2, height: 9.2, rx: 1.4 }),
-        h('circle', { key: 'b', cx: 5.8, cy: 6.4, r: 0.9 }),
-        h('path', { key: 'c', d: 'M3.4 11.2l3-3 2.2 2.2 1.8-1.6 2.4 2.4' }),
+      markdown: size => rawIcon(size, [
+        h('text', {
+          key: 'm',
+          x: 5,
+          y: 8.6,
+          fill: '#519ABA',
+          'font-size': 7,
+          'font-weight': 700,
+          'font-family': BADGE_FONT,
+          'text-anchor': 'middle',
+          'dominant-baseline': 'middle',
+        }, 'M'),
+        h('g', { key: 'arrow', fill: 'none', stroke: '#519ABA', 'stroke-width': 1.3, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' },
+          h('path', { d: 'M11.6 3.8v7' }),
+          h('path', { d: 'M9.4 8.8l2.2 2.2 2.2-2.2' })),
       ]),
-      git: size => svgIcon(size, [
-        h('circle', { key: 'a', cx: 4.8, cy: 4, r: 1.3 }),
-        h('circle', { key: 'b', cx: 4.8, cy: 12, r: 1.3 }),
-        h('circle', { key: 'c', cx: 11.2, cy: 6, r: 1.3 }),
-        h('path', { key: 'd', d: 'M4.8 5.3v5.4M11.2 7.3c0 1.9-1.5 2.9-3.2 3.6' }),
+      database: size => rawIcon(size, [
+        h('g', { key: 'g', fill: 'none', stroke: '#3E9BC4', 'stroke-width': 1.3 },
+          h('ellipse', { cx: 8, cy: 4.4, rx: 4.4, ry: 1.9 }),
+          h('path', { d: 'M3.6 4.4v7.2c0 1 2 1.9 4.4 1.9s4.4-.9 4.4-1.9V4.4' }),
+          h('path', { d: 'M3.6 8c0 1 2 1.9 4.4 1.9s4.4-.9 4.4-1.9' })),
       ]),
-      docker: size => svgIcon(size, [
-        h('rect', { key: 'a', x: 2.6, y: 7, width: 10.8, height: 4.6, rx: 1 }),
-        h('path', { key: 'b', d: 'M5.4 7V4.4h2.4V7M8.6 7V4.4h2.4V7' }),
-        h('path', { key: 'c', d: 'M13.4 8.2c.8 0 1.4.6 1.4 1.4' }),
+      config: size => rawIcon(size, [
+        h('g', { key: 'lines', fill: 'none', stroke: '#8A9199', 'stroke-width': 1.4, 'stroke-linecap': 'round' },
+          h('path', { d: 'M2.6 4.4h10.8' }),
+          h('path', { d: 'M2.6 8h10.8' }),
+          h('path', { d: 'M2.6 11.6h10.8' })),
+        h('circle', { key: 'k1', cx: 5.4, cy: 4.4, r: 1.6, fill: '#8A9199' }),
+        h('circle', { key: 'k2', cx: 10.6, cy: 8, r: 1.6, fill: '#8A9199' }),
+        h('circle', { key: 'k3', cx: 6.6, cy: 11.6, r: 1.6, fill: '#8A9199' }),
       ]),
-      lock: size => svgIcon(size, [
-        h('rect', { key: 'a', x: 3.6, y: 7.2, width: 8.8, height: 6.2, rx: 1.2 }),
-        h('path', { key: 'b', d: 'M5.6 7.2V5.4a2.4 2.4 0 0 1 4.8 0v1.8' }),
+      image: size => rawIcon(size, [
+        h('rect', { key: 'a', x: 2.2, y: 3.2, width: 11.6, height: 9.6, rx: 1.8, fill: 'none', stroke: '#4CAF50', 'stroke-width': 1.4 }),
+        h('circle', { key: 'b', cx: 5.8, cy: 6.4, r: 1, fill: '#FFC107' }),
+        h('path', { key: 'c', d: 'M3.2 11.4l3.2-3.2 2.2 2.2 1.8-1.6 2.6 2.6', fill: '#4CAF50' }),
       ]),
-      package: size => svgIcon(size, [
-        h('path', { key: 'a', d: 'M8 2.4l5.2 2.8v5.6L8 13.6 2.8 10.8V5.2z' }),
-        h('path', { key: 'b', d: 'M2.8 5.2L8 8l5.2-2.8M8 8v5.6' }),
+      git: size => rawIcon(size, [
+        h('g', { key: 'g', fill: 'none', stroke: '#F05032', 'stroke-width': 1.5, 'stroke-linecap': 'round' },
+          h('circle', { cx: 4.8, cy: 4, r: 1.4 }),
+          h('circle', { cx: 4.8, cy: 12, r: 1.4 }),
+          h('circle', { cx: 11.2, cy: 6, r: 1.4 }),
+          h('path', { d: 'M4.8 5.4v5.2M11.2 7.4c0 1.9-1.5 2.8-3.2 3.5' })),
       ]),
-      file: size => svgIcon(size, [
-        h('path', { key: 'a', d: 'M4 2.4h5.2L12 5.2v8.4H4z' }),
-        h('path', { key: 'b', d: 'M9 2.6v3h3' }),
+      docker: size => rawIcon(size, [
+        h('g', { key: 'g', fill: 'none', stroke: '#2496ED', 'stroke-width': 1.35, 'stroke-linejoin': 'round' },
+          h('rect', { x: 2.4, y: 7, width: 10.4, height: 4.8, rx: 1 }),
+          h('path', { d: 'M5.2 7V4.6h2.3V7M8 7V4.6h2.3V7' }),
+          h('path', { d: 'M13.2 8.2c.9 0 1.5.6 1.4 1.5' })),
+      ]),
+      lock: size => rawIcon(size, [
+        h('g', { key: 'g', fill: 'none', stroke: '#B0894A', 'stroke-width': 1.4 },
+          h('rect', { x: 3.4, y: 7, width: 9.2, height: 6.6, rx: 1.4 }),
+          h('path', { d: 'M5.6 7V5.4a2.4 2.4 0 0 1 4.8 0V7' })),
+      ]),
+      archive: size => rawIcon(size, [
+        h('g', { key: 'g', fill: 'none', stroke: '#B0894A', 'stroke-width': 1.35, 'stroke-linejoin': 'round' },
+          h('rect', { x: 2.8, y: 2.6, width: 10.4, height: 10.8, rx: 1.4 }),
+          h('path', { d: 'M8 2.8v3.2M8 7.4v1.4M8 10.4v1.4' })),
+      ]),
+      doc: size => rawIcon(size, [
+        h('g', { key: 'g', fill: 'none', stroke: '#7A8794', 'stroke-width': 1.35, 'stroke-linejoin': 'round' },
+          h('path', { d: 'M4 2.4h5.2L12 5.2v8.4H4z' }),
+          h('path', { d: 'M9 2.6v3h3' }),
+          h('path', { d: 'M6 8.4h4M6 10.6h3' })),
+      ]),
+      file: size => rawIcon(size, [
+        h('g', { key: 'g', fill: 'none', stroke: '#8A9199', 'stroke-width': 1.4, 'stroke-linejoin': 'round' },
+          h('path', { d: 'M4 2.4h5.2L12 5.2v8.4H4z' }),
+          h('path', { d: 'M9 2.6v3h3' })),
       ]),
     }
 
@@ -792,7 +873,7 @@ window.__ModuleLoader__.load({
      */
     function fileIconKind(fileName) {
       const base = String(fileName ?? '').split('/').pop().toLowerCase()
-      if (base === 'package.json' || base === 'composer.json') return 'package'
+      if (base === 'package.json' || base === 'composer.json') return 'json'
       if (base === 'pnpm-lock.yaml' || base === 'package-lock.json' || base === 'yarn.lock') return 'lock'
       if (base === '.gitignore' || base === '.gitattributes') return 'git'
       if (base === 'dockerfile' || base.startsWith('dockerfile.')) return 'docker'
@@ -801,22 +882,23 @@ window.__ModuleLoader__.load({
       switch (extension) {
         case 'php': return 'php'
         case 'js': case 'mjs': case 'cjs': return 'js'
-        case 'jsx': return 'component'
         case 'ts': case 'mts': case 'cts': return 'ts'
-        case 'tsx': return 'component'
-        case 'vue': case 'svelte': return 'component'
+        case 'jsx': case 'tsx': return 'react'
+        case 'vue': case 'svelte': return 'vue'
         case 'html': case 'htm': return 'markup'
-        case 'css': case 'scss': case 'sass': case 'less': return 'style'
+        case 'css': return 'css'
+        case 'scss': case 'sass': return 'scss'
+        case 'less': return 'scss'
         case 'py': return 'python'
         case 'go': return 'go'
         case 'java': case 'kt': return 'java'
-        case 'sql': return 'sql'
+        case 'sql': return 'database'
         case 'sh': case 'bash': case 'zsh': case 'ps1': case 'bat': case 'cmd': return 'shell'
-        case 'json': case 'jsonc': return 'data'
-        case 'yml': case 'yaml': return 'yaml'
-        case 'toml': case 'ini': case 'env': case 'conf': case 'properties': return 'config'
+        case 'json': case 'jsonc': return 'json'
+        case 'yml': case 'yaml': case 'toml': case 'ini': case 'env': case 'conf': case 'properties': return 'config'
         case 'xml': case 'plist': return 'markup'
-        case 'md': case 'markdown': case 'mdx': case 'txt': return 'doc'
+        case 'md': case 'markdown': case 'mdx': return 'markdown'
+        case 'txt': return 'doc'
         case 'svg': case 'png': case 'jpg': case 'jpeg': case 'webp': case 'gif': case 'ico': case 'avif': return 'image'
         case 'zip': case 'gz': case 'tar': case 'tgz': case '7z': case 'rar': return 'archive'
         case 'lock': return 'lock'
@@ -831,14 +913,15 @@ window.__ModuleLoader__.load({
      */
     function FileIcon({ name, size }) {
       const kind = fileIconKind(name)
-      const glyph = FILE_GLYPHS[{ php: 'code', js: 'code', ts: 'code', python: 'code', go: 'code', java: 'code', sql: 'code', shell: 'code' }[kind] ?? kind]
-        ?? FILE_GLYPHS.file
-      const color = FILE_COLORS[kind] ?? FILE_COLORS.default
+      const edge = size ?? 16
+      const badge = FILE_BADGES[kind]
+      const glyph = badge === undefined ? (FILE_GLYPHS[kind] ?? FILE_GLYPHS.file) : null
       return h('span', {
         className: 'dsc-ficon',
-        style: { color, width: `${size ?? 14}px`, height: `${size ?? 14}px` },
+        style: { width: `${edge}px`, height: `${edge}px` },
         'aria-hidden': true,
-      }, glyph(size ?? 14))
+        'data-kind': kind,
+      }, badge === undefined ? glyph(edge) : badgeIcon(edge, badge))
     }
 
     // -------------------------------------------------------------- 控制器
@@ -2533,7 +2616,7 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
      * @param {{ file: object, depth: number, staged: boolean, active: boolean, repo: object, controller: object, t: Function }} props 属性。
      * @returns {object} 元素。
      */
-    function FileRow({ file, depth, staged, active, repo, controller, t }) {
+    function FileRow({ file, depth, staged, active, repo, controller, t, showDirectory }) {
       const separator = String(file.path).lastIndexOf('/')
       const directory = separator >= 0 ? String(file.path).slice(0, separator + 1) : ''
       const name = separator >= 0 ? String(file.path).slice(separator + 1) : String(file.path)
@@ -2561,7 +2644,8 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
       },
         h(FileIcon, { key: 'icon', name: file.path }),
         h('span', { key: 'name', className: 'dsc-file-name' },
-          directory === '' ? null : h('span', { className: 'dsc-dir-label' }, directory),
+          // 树形视图上方已有目录行，文件名只显示 basename；平铺列表才补目录前缀。
+          showDirectory === true && directory !== '' ? h('span', { className: 'dsc-dir-label' }, directory) : null,
           h('span', null, name)),
         showCounts
           ? h('span', {
@@ -2621,6 +2705,7 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
             repo,
             controller,
             t,
+            showDirectory: view === 'list',
           })
         })))
     }
@@ -3057,7 +3142,7 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
 
       return h(React.Fragment, null,
         h('div', { key: 'head', className: 'dsc-right-head' },
-          isStash ? null : h(FileIcon, { key: 'icon', name: diff.path, size: 13 }),
+          isStash ? null : h(FileIcon, { key: 'icon', name: diff.path, size: 16 }),
           h('span', { className: 'dsc-path', title: `${title}${subtitle}` }, `${title}${subtitle}`),
           isStash
             ? h('span', { className: 'dsc-pill' }, t('stashPill'))
