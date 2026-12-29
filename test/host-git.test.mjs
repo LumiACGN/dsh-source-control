@@ -174,7 +174,9 @@ await assert.rejects(() => operations.checkout({ repo: repoA, branch: 'nope' }),
 const manualRoot = path.join(root, 'manual-root')
 await initRepository(path.join(manualRoot, 'extra-repo'))
 const added = await operations.addDirectory({ path: manualRoot })
-assert.ok(added.scopes.some(entry => entry.kind === 'manual' && entry.path === manualRoot))
+// 插件内部按 realpath 存路径；Windows runner 的临时目录是 8.3 短名，这里同样取真实路径再比。
+const manualReal = await fsp.realpath(manualRoot)
+assert.ok(added.scopes.some(entry => entry.kind === 'manual' && entry.path === manualReal))
 const withManual = await operations.status({ scope: 'all' })
 assert.ok(withManual.repositories.some(repo => repo.name === 'extra-repo'))
 const persisted = JSON.parse(await fsp.readFile(path.join(root, 'profile', 'plugin-data', 'dsh-source-control', 'directories.json'), 'utf8'))
