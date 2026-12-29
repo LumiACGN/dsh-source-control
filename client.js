@@ -2569,8 +2569,8 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
             className: 'dsc-counts',
             title: t('lineCounts', { additions, deletions }),
           },
-            additions > 0 ? h('span', { key: 'add', className: 'dsc-count-add' }, `${additions}+`) : null,
-            deletions > 0 ? h('span', { key: 'del', className: 'dsc-count-del' }, `${deletions}-`) : null)
+            additions > 0 ? h('span', { key: 'add', className: 'dsc-count-add' }, `+${additions}`) : null,
+            deletions > 0 ? h('span', { key: 'del', className: 'dsc-count-del' }, `-${deletions}`) : null)
           : null,
         h('span', { key: 'st', className: `dsc-st ${statusClass(file.status)}` }, file.status),
         h('span', { key: 'actions', className: 'dsc-file-actions' },
