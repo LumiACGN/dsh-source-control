@@ -1053,11 +1053,12 @@ assert.match(undoUnavailable.message, /只有一条初始提交/)
   )
 
   // SEC v1.4.6: scope.resolveRepositoryPath 拦截 ././.git、././、嵌套 .git、.git.，放行合法 ..env
-  await assert.rejects(() => scope.resolveRepositoryPath(repoA, '././.git/config'), /git/i)
-  await assert.rejects(() => scope.resolveRepositoryPath(repoA, '././'), /非法|超出/)
-  await assert.rejects(() => scope.resolveRepositoryPath(repoA, 'sub/.git/HEAD'), /git/i)
-  await assert.rejects(() => scope.resolveRepositoryPath(repoA, '.git./config'), /git/i)
-  const dotDotFile = await scope.resolveRepositoryPath(repoA, '..env')
+  const realRepoA = await fsp.realpath(repoA)
+  await assert.rejects(() => scope.resolveRepositoryPath(realRepoA, '././.git/config'), /git/i)
+  await assert.rejects(() => scope.resolveRepositoryPath(realRepoA, '././'), /非法|超出/)
+  await assert.rejects(() => scope.resolveRepositoryPath(realRepoA, 'sub/.git/HEAD'), /git/i)
+  await assert.rejects(() => scope.resolveRepositoryPath(realRepoA, '.git./config'), /git/i)
+  const dotDotFile = await scope.resolveRepositoryPath(realRepoA, '..env')
   assert.equal(dotDotFile.relative, '..env', '合法文件名 ..env 不应被误判为越界')
 
   // SEC v1.4.6: 多行含引号/反引号/$() 提交信息通过 stdin (-F -) 原样落库
