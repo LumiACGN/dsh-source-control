@@ -977,7 +977,7 @@ assert.match(undoUnavailable.message, /只有一条初始提交/)
   await initRepository(cleanRepo)
   recordedCommands.length = 0
   const singleClean = await operations.repoStatus({ repo: cleanRepo })
-  assert.equal(singleClean.repository.path, cleanRepo)
+  assert.equal(singleClean.repository.path, await fsp.realpath(cleanRepo))
   assert.equal(singleClean.repository.total, 0)
   assert.deepEqual(singleClean.repository.stashes, [])
   assert.equal(
