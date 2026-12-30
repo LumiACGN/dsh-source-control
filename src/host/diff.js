@@ -86,7 +86,7 @@ async function synthesizeUntrackedDiff(absolutePath, relativePath) {
  * @param {ReturnType<import('./git.js').createGitRunner>} git 执行器。
  * @param {string} repositoryRoot 仓库真实路径。
  * @param {string} relativePath 仓库内相对路径。
- * @param {{ staged?: boolean, absolutePath?: string }} [options] 选项。
+ * @param {{ staged?: boolean, absolutePath?: string, signal?: AbortSignal }} [options] 选项。
  * @returns {Promise<object>} diff 结果。
  */
 export async function buildFileDiff(git, repositoryRoot, relativePath, options = {}) {
@@ -94,11 +94,13 @@ export async function buildFileDiff(git, repositoryRoot, relativePath, options =
   const args = options.staged === true
     ? ['diff', '--cached', ...baseArgs, '--', relativePath]
     : ['diff', ...baseArgs, '--', relativePath]
-  const result = await git.safe(repositoryRoot, args)
+  const result = typeof git.streamHead === 'function'
+    ? await git.streamHead(repositoryRoot, args, { maxChars: DIFF_MAX_CHARS, signal: options.signal })
+    : await git.safe(repositoryRoot, args, options.signal !== undefined ? { signal: options.signal } : undefined)
   let text = result.stdout
   let isUntracked = false
 
-  if (text.trim() === '' && options.staged !== true) {
+  if (text.trim() === '' && options.staged !== true && result.aborted !== true) {
     const synthesized = await synthesizeUntrackedDiff(options.absolutePath ?? path.join(repositoryRoot, ...relativePath.split('/')), relativePath)
     if (synthesized.text.trim() !== '') return synthesized
     isUntracked = true
@@ -110,7 +112,7 @@ export async function buildFileDiff(git, repositoryRoot, relativePath, options =
     return { text: text.trim() === '' ? '二进制文件，不提供文本预览' : text.trim(), truncated: false, binary: true, isUntracked, added: 0, removed: 0, empty: false }
   }
 
-  const truncated = text.length > DIFF_MAX_CHARS
+  const truncated = result.truncated === true || text.length > DIFF_MAX_CHARS
   if (truncated) text = `${text.slice(0, DIFF_MAX_CHARS)}\n\n… 差异过长，已截断显示`
   const counts = countDiffLines(text)
   return { text, truncated, binary: false, isUntracked, added: counts.added, removed: counts.removed, empty: text.trim() === '' }

@@ -20,6 +20,7 @@ const MAX_BODY_BYTES = 2 * 1024 * 1024
  * @param {unknown} payload 内容。
  */
 function sendJson(res, status, payload) {
+  if (res.writableEnded === true || res.destroyed === true) return
   const body = JSON.stringify(payload)
   res.writeHead(status, {
     'content-type': 'application/json; charset=utf-8',
@@ -143,8 +144,19 @@ export function createApiHandler({ operations, apiPath }) {
         return
       }
       const body = await readJsonBody(req)
-      const value = await operation(body)
-      sendJson(res, 200, { ok: true, value })
+      const abortController = new AbortController()
+      const onClose = () => {
+        if (res.writableEnded !== true) abortController.abort()
+      }
+      if (typeof res.on === 'function') res.on('close', onClose)
+      try {
+        const value = await operation(body, { signal: abortController.signal })
+        if (abortController.signal.aborted) return
+        sendJson(res, 200, { ok: true, value })
+      } finally {
+        if (typeof res.off === 'function') res.off('close', onClose)
+        else if (typeof res.removeListener === 'function') res.removeListener('close', onClose)
+      }
     } catch (error) {
       const failure = toFailure(error)
       sendJson(res, failure.status, { ok: false, error: failure.error })

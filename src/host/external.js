@@ -207,15 +207,26 @@ async function resolveEditor(id, env) {
   return executableNearShim(shim, EDITOR_INFO[id].exe)
 }
 
+/** 编辑器探测结果缓存（60s TTL，仅用于默认 process.env，避免每次打开文件重扫 PATH）。 */
+const EDITOR_CACHE_TTL_MS = 60_000
+let editorCache = { value: null, expiresAt: 0 }
+
 /**
  * 找出当前系统可用的编辑器。
  * @param {NodeJS.ProcessEnv} [env] 环境变量。
  * @returns {Promise<Record<'cursor' | 'vscode', string | null>>} id → 可执行文件路径。
  */
 export async function detectEditors(env = process.env) {
+  const isDefaultEnv = env === process.env
+  if (isDefaultEnv && editorCache.value !== null && Date.now() < editorCache.expiresAt) {
+    return { ...editorCache.value }
+  }
   const found = {}
   for (const id of EDITORS) found[id] = await resolveEditor(id, env)
-  return found
+  if (isDefaultEnv) {
+    editorCache = { value: found, expiresAt: Date.now() + EDITOR_CACHE_TTL_MS }
+  }
+  return { ...found }
 }
 
 /**

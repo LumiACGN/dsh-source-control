@@ -8,10 +8,16 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 
+import { mapLimit } from './concurrency.js'
+
 /** 未跟踪文件参与行数统计的最大字节数。 */
 const UNTRACKED_MAX_BYTES = 1024 * 1024
 /** 单仓库最多统计多少个未跟踪文件，避免异常仓库拖慢刷新。 */
 const UNTRACKED_MAX_FILES = 50
+/** 分块计行缓冲区大小（复用固定小缓冲，避免一次性分配大 Buffer/字符串/数组）。 */
+const CHUNK_BYTES = 64 * 1024
+/** 二进制探测窗口大小（前 8KB）。 */
+const BINARY_SAMPLE_BYTES = 8000
 
 /**
  * 判断前若干字节是否像二进制。
@@ -67,15 +73,16 @@ export function parseNumstat(text) {
  * 读取仓库的未暂存 / 已暂存行数统计（可按需跳过干净侧，避免无谓子进程）。
  * @param {ReturnType<import('./git.js').createGitRunner>} git 执行器。
  * @param {string} repository 仓库真实路径。
- * @param {{ needUnstaged?: boolean, needStaged?: boolean }} [options] 选项。
+ * @param {{ needUnstaged?: boolean, needStaged?: boolean, signal?: AbortSignal }} [options] 选项。
  * @returns {Promise<{ unstaged: Map<string, object>, staged: Map<string, object> }>} 统计。
  */
 export async function readNumstat(git, repository, options = {}) {
   const needUnstaged = options.needUnstaged !== false
   const needStaged = options.needStaged !== false
+  const signalOpt = options.signal !== undefined ? { signal: options.signal } : undefined
   const [unstaged, staged] = await Promise.all([
-    needUnstaged ? git.safe(repository, ['diff', '--numstat', '-z', '--no-color', '--no-ext-diff']) : null,
-    needStaged ? git.safe(repository, ['diff', '--cached', '--numstat', '-z', '--no-color', '--no-ext-diff']) : null,
+    needUnstaged ? git.safe(repository, ['diff', '--numstat', '-z', '--no-color', '--no-ext-diff'], signalOpt) : null,
+    needStaged ? git.safe(repository, ['diff', '--cached', '--numstat', '-z', '--no-color', '--no-ext-diff'], signalOpt) : null,
   ])
   return {
     unstaged: unstaged !== null && unstaged.ok ? parseNumstat(unstaged.stdout) : new Map(),
@@ -84,24 +91,41 @@ export async function readNumstat(git, repository, options = {}) {
 }
 
 /**
- * 统计一个未跟踪文件的行数（超限、二进制或读取失败时返回 null）。
+ * 统计一个未跟踪文件的行数：复用 64KB 固定缓冲逐块扫描字节 `0x0a`，前 8KB 命中 `0x00` 立即判二进制提前结束。
  * @param {string} absolutePath 文件绝对路径。
  * @returns {Promise<{ additions: number, deletions: number, binary: boolean } | null>} 统计。
  */
 export async function countUntrackedFile(absolutePath) {
   const stats = await fs.lstat(absolutePath).catch(() => null)
   if (stats === null || stats.isSymbolicLink() || !stats.isFile() || stats.size > UNTRACKED_MAX_BYTES) return null
+  if (stats.size === 0) return { additions: 0, deletions: 0, binary: false }
   const handle = await fs.open(absolutePath, 'r').catch(() => null)
   if (handle === null) return null
   try {
-    const length = Number(stats.size)
-    const buffer = Buffer.alloc(length)
-    if (length > 0) await handle.read(buffer, 0, length, 0)
-    if (looksBinary(buffer)) return { additions: 0, deletions: 0, binary: true }
-    const text = buffer.toString('utf8')
-    if (text === '') return { additions: 0, deletions: 0, binary: false }
-    const lines = text.split('\n')
-    const additions = text.endsWith('\n') ? lines.length - 1 : lines.length
+    const buffer = Buffer.allocUnsafe(Math.min(CHUNK_BYTES, stats.size))
+    let offset = 0
+    let newlineCount = 0
+    let lastByte = 0
+    let checkedBinary = 0
+    while (offset < stats.size) {
+      const toRead = Math.min(buffer.length, stats.size - offset)
+      const { bytesRead } = await handle.read(buffer, 0, toRead, offset)
+      if (bytesRead <= 0) break
+      if (checkedBinary < BINARY_SAMPLE_BYTES) {
+        const sampleEnd = Math.min(bytesRead, BINARY_SAMPLE_BYTES - checkedBinary)
+        for (let i = 0; i < sampleEnd; i += 1) {
+          if (buffer[i] === 0) return { additions: 0, deletions: 0, binary: true }
+        }
+        checkedBinary += sampleEnd
+      }
+      for (let i = 0; i < bytesRead; i += 1) {
+        if (buffer[i] === 0x0a) newlineCount += 1
+      }
+      lastByte = buffer[bytesRead - 1]
+      offset += bytesRead
+    }
+    if (offset === 0) return { additions: 0, deletions: 0, binary: false }
+    const additions = newlineCount + (lastByte === 0x0a ? 0 : 1)
     return { additions, deletions: 0, binary: false }
   } catch {
     return null
@@ -111,19 +135,19 @@ export async function countUntrackedFile(absolutePath) {
 }
 
 /**
- * 为未跟踪文件批量补上新增行数。
+ * 为未跟踪文件批量补上新增行数（并发上限 4，防止同时打开几十个大文件）。
  * @param {{ path: string, status: string, staged?: boolean }[]} entries 更改条目。
  * @param {string} repository 仓库真实路径。
  * @returns {Promise<void>} 完成后原地写入 `additions` / `deletions` / `binary`。
  */
 export async function annotateUntracked(entries, repository) {
   const untracked = entries.filter(entry => entry.status === 'U').slice(0, UNTRACKED_MAX_FILES)
-  await Promise.all(untracked.map(async (entry) => {
+  await mapLimit(untracked, 4, async (entry) => {
     const counted = await countUntrackedFile(path.join(repository, ...entry.path.split('/')))
     if (counted !== null) {
       entry.additions = counted.additions
       entry.deletions = counted.deletions
       entry.binary = counted.binary
     }
-  }))
+  })
 }

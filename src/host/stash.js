@@ -39,32 +39,38 @@ function parseStashList(stdout) {
  * 读取一个仓库的储藏列表；失败时视为空列表（不阻断整体刷新）。
  * @param {ReturnType<import('./git.js').createGitRunner>} git 执行器。
  * @param {string} repository 仓库真实路径。
+ * @param {{ signal?: AbortSignal }} [options] 选项。
  * @returns {Promise<{ index: number, ref: string, timestamp: number, message: string }[]>} 储藏列表。
  */
-export async function readStashList(git, repository) {
-  const result = await git.safe(repository, ['stash', 'list', `--format=%gd${FIELD}%ct${FIELD}%gs`])
+export async function readStashList(git, repository, options = {}) {
+  const signalOpt = options.signal !== undefined ? { signal: options.signal } : undefined
+  const result = await git.safe(repository, ['stash', 'list', `--format=%gd${FIELD}%ct${FIELD}%gs`], signalOpt)
   if (!result.ok) return []
   return parseStashList(result.stdout)
 }
 
 /**
- * 读取一条储藏的完整补丁（含未跟踪文件）。
+ * 读取一条储藏的完整补丁（含未跟踪文件，流式截断防止大补丁撑爆内存）。
  * @param {ReturnType<import('./git.js').createGitRunner>} git 执行器。
  * @param {string} repository 仓库真实路径。
  * @param {string} ref 形如 `stash@{0}`。
+ * @param {{ signal?: AbortSignal }} [options] 选项。
  * @returns {Promise<{ text: string, added: number, removed: number, truncated: boolean }>} 补丁内容。
  */
-export async function readStashDiff(git, repository, ref) {
-  let result = await git.safe(repository, ['stash', 'show', '-p', '--include-untracked', ref])
-  if (!result.ok) {
+export async function readStashDiff(git, repository, ref, options = {}) {
+  const runDiff = args => (typeof git.streamHead === 'function'
+    ? git.streamHead(repository, args, { maxChars: DIFF_MAX_CHARS, signal: options.signal })
+    : git.safe(repository, args, options.signal !== undefined ? { signal: options.signal } : undefined))
+  let result = await runDiff(['stash', 'show', '-p', '--include-untracked', ref])
+  if (!result.ok && result.aborted !== true) {
     // 旧版 git 不支持 --include-untracked：退回普通补丁。
-    result = await git.safe(repository, ['stash', 'show', '-p', ref])
+    result = await runDiff(['stash', 'show', '-p', ref])
   }
   if (!result.ok) {
     throw new GitError(result.summary === '' ? '读取储藏内容失败' : `读取储藏内容失败：${result.summary}`, { code: 'stash-diff-failed' })
   }
   let text = result.stdout
-  const truncated = text.length > DIFF_MAX_CHARS
+  const truncated = result.truncated === true || text.length > DIFF_MAX_CHARS
   if (truncated) text = `${text.slice(0, DIFF_MAX_CHARS)}\n\n… 差异过长，已截断显示`
   const counts = countDiffLines(text)
   return { text, added: counts.added, removed: counts.removed, truncated }

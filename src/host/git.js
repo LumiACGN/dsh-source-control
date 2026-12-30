@@ -85,18 +85,35 @@ export function gitEnvironment(extra = {}) {
  */
 export function createGitRunner(options = {}) {
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
+  const activeReadOnly = new Set()
+
+  /**
+   * 释放仍未结束的只读子进程（插件卸载时调用）。
+   */
+  function dispose() {
+    for (const child of activeReadOnly) {
+      try { child.kill() } catch { /* 忽略已退出 */ }
+    }
+    activeReadOnly.clear()
+  }
 
   /**
    * 执行一条 git 子命令。
    * @param {string} cwd 仓库目录。
    * @param {string[]} args 子命令参数。
-   * @param {{ timeoutMs?: number, env?: Record<string, string> }} [runOptions]
-   * @returns {Promise<{ error: Error | null, stdout: string, stderr: string, args: string[] }>} 原始结果。
+   * @param {{ timeoutMs?: number, env?: Record<string, string>, signal?: AbortSignal }} [runOptions]
+   * @returns {Promise<{ error: Error | null, stdout: string, stderr: string, args: string[], aborted?: boolean }>} 原始结果。
    */
   function invoke(cwd, args, runOptions = {}) {
     const fullArgs = ['-c', 'core.quotepath=false', ...args]
+    const signal = runOptions.signal
+    if (signal?.aborted === true) {
+      const err = new Error('请求已取消')
+      err.name = 'AbortError'
+      return Promise.resolve({ error: err, stdout: '', stderr: '', args: fullArgs, aborted: true })
+    }
     return new Promise((resolve) => {
-      execFile(
+      const child = execFile(
         'git',
         fullArgs,
         {
@@ -106,16 +123,21 @@ export function createGitRunner(options = {}) {
           windowsHide: true,
           encoding: 'utf8',
           env: gitEnvironment(runOptions.env),
+          ...(signal !== undefined ? { signal } : {}),
         },
         (error, stdout, stderr) => {
+          if (signal !== undefined) activeReadOnly.delete(child)
+          const aborted = error?.name === 'AbortError' || signal?.aborted === true
           resolve({
             error: error ?? null,
             stdout: typeof stdout === 'string' ? stdout : '',
             stderr: typeof stderr === 'string' ? stderr : '',
             args: fullArgs,
+            ...(aborted ? { aborted: true } : {}),
           })
         },
       )
+      if (signal !== undefined) activeReadOnly.add(child)
     })
   }
 
@@ -147,8 +169,8 @@ export function createGitRunner(options = {}) {
    * 执行但允许失败，返回成败与输出。
    * @param {string} cwd 仓库目录。
    * @param {string[]} args 子命令参数。
-   * @param {{ timeoutMs?: number }} [runOptions]
-   * @returns {Promise<{ ok: boolean, stdout: string, stderr: string, summary: string }>} 结果。
+   * @param {{ timeoutMs?: number, env?: Record<string, string>, signal?: AbortSignal }} [runOptions]
+   * @returns {Promise<{ ok: boolean, stdout: string, stderr: string, summary: string, aborted?: boolean }>} 结果。
    */
   async function safe(cwd, args, runOptions = {}) {
     const result = await invoke(cwd, args, runOptions)
@@ -157,7 +179,85 @@ export function createGitRunner(options = {}) {
       stdout: result.stdout,
       stderr: result.stderr,
       summary: summarizeStderr(result.stderr),
+      ...(result.aborted === true ? { aborted: true } : {}),
     }
+  }
+
+  /**
+   * 流式读取 git 输出的前 maxChars 字符：达到上限立即 kill 子进程，避免超大 diff 先吃满 32MB 内存再截断。
+   * @param {string} cwd 仓库目录。
+   * @param {string[]} args 子命令参数。
+   * @param {{ maxChars?: number, timeoutMs?: number, env?: Record<string, string>, signal?: AbortSignal }} [runOptions]
+   * @returns {Promise<{ ok: boolean, stdout: string, stderr: string, summary: string, truncated: boolean, aborted?: boolean }>} 结果。
+   */
+  function streamHead(cwd, args, runOptions = {}) {
+    const fullArgs = ['-c', 'core.quotepath=false', ...args]
+    const maxChars = runOptions.maxChars ?? 200_000
+    const signal = runOptions.signal
+    if (signal?.aborted === true) {
+      return Promise.resolve({ ok: false, stdout: '', stderr: '', summary: '请求已取消', truncated: false, aborted: true })
+    }
+    return new Promise((resolve) => {
+      let settled = false
+      let stdout = ''
+      let stderr = ''
+      let stderrBytes = 0
+      let truncated = false
+      const STDERR_CAP = 256 * 1024
+      const child = spawn('git', fullArgs, {
+        cwd,
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: gitEnvironment(runOptions.env),
+      })
+      activeReadOnly.add(child)
+      const onAbort = () => {
+        try { child.kill() } catch { /* 忽略 */ }
+        finish({ ok: false, stdout: '', stderr: '', summary: '请求已取消', truncated: false, aborted: true })
+      }
+      const finish = result => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        activeReadOnly.delete(child)
+        if (signal !== undefined) signal.removeEventListener('abort', onAbort)
+        resolve(result)
+      }
+      const timer = setTimeout(() => {
+        try { child.kill() } catch { /* 忽略 */ }
+        finish({ ok: false, stdout, stderr: stderr === '' ? 'git 执行超时' : stderr, summary: 'git 执行超时', truncated })
+      }, runOptions.timeoutMs ?? timeoutMs)
+      if (signal !== undefined) signal.addEventListener('abort', onAbort, { once: true })
+      child.stdout.setEncoding('utf8')
+      child.stderr.setEncoding('utf8')
+      child.stdout.on('data', chunk => {
+        if (settled) return
+        if (stdout.length + chunk.length > maxChars) {
+          stdout += chunk.slice(0, Math.max(0, maxChars - stdout.length))
+          truncated = true
+          try { child.kill() } catch { /* 忽略 */ }
+          finish({ ok: true, stdout, stderr, summary: '', truncated: true })
+          return
+        }
+        stdout += chunk
+      })
+      child.stderr.on('data', chunk => {
+        if (settled || stderrBytes >= STDERR_CAP) return
+        const bytes = Buffer.byteLength(chunk, 'utf8')
+        if (stderrBytes + bytes > STDERR_CAP) {
+          stderrBytes = STDERR_CAP
+          return
+        }
+        stderrBytes += bytes
+        stderr += chunk
+      })
+      child.on('error', (error) => {
+        finish({ ok: false, stdout, stderr, summary: error.message, truncated })
+      })
+      child.on('close', (code) => {
+        finish({ ok: code === 0, stdout, stderr, summary: summarizeStderr(stderr), truncated })
+      })
+    })
   }
 
   /**
@@ -232,5 +332,5 @@ export function createGitRunner(options = {}) {
     })
   }
 
-  return { invoke, run, safe, applyInput }
+  return { invoke, run, safe, streamHead, applyInput, dispose }
 }

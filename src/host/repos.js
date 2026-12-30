@@ -246,13 +246,64 @@ function parsePorcelainV2(text) {
 }
 
 /**
+ * 一次解析 `.git` / `commondir`，并行读取变基、合并与储藏存在性，避免重复 stat `.git` 三次。
+ * @param {string} repository 仓库工作区路径。
+ * @returns {Promise<{ rebase: { inProgress: boolean, kind: 'merge' | 'apply' | null }, merge: { inProgress: boolean }, hasStash: boolean }>} 元数据。
+ */
+export async function readGitMetadata(repository) {
+  const gitDirectory = await resolveGitDirectory(repository)
+  if (gitDirectory === null) {
+    return { rebase: { inProgress: false, kind: null }, merge: { inProgress: false }, hasStash: true }
+  }
+  const common = await fs.readFile(path.join(gitDirectory, 'commondir'), 'utf8').catch(() => '')
+  const trimmed = common.trim()
+  const commonDir = trimmed === ''
+    ? gitDirectory
+    : (path.isAbsolute(trimmed) ? trimmed : path.resolve(gitDirectory, trimmed))
+  const exists = target => fs.stat(target).then(() => true, () => false)
+  const [rebaseMerge, rebaseApply, merging, reftable, refsStash, logsStash] = await Promise.all([
+    exists(path.join(gitDirectory, 'rebase-merge')),
+    exists(path.join(gitDirectory, 'rebase-apply')),
+    exists(path.join(gitDirectory, 'MERGE_HEAD')),
+    exists(path.join(commonDir, 'reftable')),
+    exists(path.join(commonDir, 'refs', 'stash')),
+    exists(path.join(commonDir, 'logs', 'refs', 'stash')),
+  ])
+  const kind = rebaseMerge ? 'merge' : (rebaseApply ? 'apply' : null)
+  return {
+    rebase: { inProgress: kind !== null, kind },
+    merge: { inProgress: merging },
+    hasStash: reftable || refsStash || logsStash,
+  }
+}
+
+/**
+ * 轻量读取当前 HEAD 分支或游离短哈希（供 history 翻页等场景使用，避免触发全库 git status）。
+ * @param {ReturnType<import('./git.js').createGitRunner>} git 执行器。
+ * @param {string} repository 仓库真实路径。
+ * @param {{ signal?: AbortSignal }} [options] 选项。
+ * @returns {Promise<{ branch: string, detached: boolean, oid: string }>} HEAD 摘要。
+ */
+export async function readHeadRef(git, repository, options = {}) {
+  const signalOpt = options.signal !== undefined ? { signal: options.signal } : undefined
+  const sym = await git.safe(repository, ['symbolic-ref', '--short', 'HEAD'], signalOpt)
+  if (sym.ok && sym.stdout.trim() !== '') {
+    return { branch: sym.stdout.trim(), detached: false, oid: '' }
+  }
+  const rev = await git.safe(repository, ['rev-parse', '--short', 'HEAD'], signalOpt)
+  return { branch: 'HEAD', detached: true, oid: rev.ok ? rev.stdout.trim() : '' }
+}
+
+/**
  * 读取一个仓库的完整状态。
  * @param {ReturnType<import('./git.js').createGitRunner>} git 执行器。
  * @param {{ path: string, name: string, primary: boolean }} repository 仓库描述。
+ * @param {{ signal?: AbortSignal }} [options] 选项。
  * @returns {Promise<object>} 面板使用的仓库状态。
  */
-export async function readRepositoryStatus(git, repository) {
-  const result = await git.safe(repository.path, ['status', '--porcelain=v2', '-z', '--branch', '--untracked-files=all'])
+export async function readRepositoryStatus(git, repository, options = {}) {
+  const signalOpt = options.signal !== undefined ? { signal: options.signal } : undefined
+  const result = await git.safe(repository.path, ['status', '--porcelain=v2', '-z', '--branch', '--untracked-files=all'], signalOpt)
   if (!result.ok) {
     throw new ScopeError(result.summary === '' ? '读取仓库状态失败' : result.summary, 'status-failed')
   }

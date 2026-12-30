@@ -20,7 +20,7 @@ import { assertBranchName, readBranches, readCommitFileDiff, readCommitFiles, re
 import { annotateUntracked, readNumstat } from './numstat.js'
 import { applyPatch as runApplyPatch, buildHunkPatch, buildLinesPatch, splitDiff } from './patch.js'
 import { EDITOR_PREFERENCES } from './preferences.js'
-import { discoverRepositories, hasStashEntries, readMergeState, readRebaseState, readRepositoryStatus } from './repos.js'
+import { discoverRepositories, readGitMetadata, readHeadRef, readMergeState, readRebaseState, readRepositoryStatus } from './repos.js'
 import { ScopeError } from './scope.js'
 import { readStashDiff, readStashList } from './stash.js'
 
@@ -261,26 +261,65 @@ export function createOperations({ ctx, git, scope, directories, preferences, ge
     throw new GitError(`${label}储藏失败：${result.summary}`, { code: 'stash-failed' })
   }
 
+  /** 静默轮询专用的仓库目录发现缓存（60s TTL，上限 64 项；手动刷新/增删目录立即失效）。 */
+  const DISCOVERY_CACHE_TTL_MS = 60_000
+  const DISCOVERY_CACHE_MAX = 64
+  const discoveryCache = new Map()
+
+  function clearDiscoveryCache() {
+    discoveryCache.clear()
+  }
+
+  async function discoverRepositoriesCached(workspacePath, useCache) {
+    const key = pathKey(workspacePath)
+    const now = Date.now()
+    if (useCache) {
+      const hit = discoveryCache.get(key)
+      if (hit !== undefined && now < hit.expiresAt) return hit.found
+    }
+    const found = await discoverRepositories(workspacePath, { maxDepth: config.maxScanDepth })
+    if (discoveryCache.size >= DISCOVERY_CACHE_MAX) {
+      const oldest = discoveryCache.keys().next().value
+      if (oldest !== undefined) discoveryCache.delete(oldest)
+    }
+    discoveryCache.set(key, { found, expiresAt: now + DISCOVERY_CACHE_TTL_MS })
+    return found
+  }
+
   /**
    * 读取单仓库完整状态（按需调用 numstat 与 stash list，避免对干净仓库拉起多余子进程）。
+   * - `summaryOnly: true`（面板隐藏时的轻量角标刷新）仅执行 1 次 `git status`，跳过 numstat / stash / 元数据。
    * @param {{ path: string, name: string, primary?: boolean, workspacePath?: string, workspaceTitle?: string, workspaceKind?: string }} repository 仓库描述。
+   * @param {{ signal?: AbortSignal, summaryOnly?: boolean }} [options] 选项。
    * @returns {Promise<object>} 完整仓库状态。
    */
-  async function readFullRepositoryStatus(repository) {
-    const [status, rebase, merge, hasStash] = await Promise.all([
-      readRepositoryStatus(git, repository),
-      readRebaseState(repository.path),
-      readMergeState(repository.path),
-      hasStashEntries(repository.path),
+  async function readFullRepositoryStatus(repository, options = {}) {
+    const signal = options.signal
+    if (options.summaryOnly === true) {
+      const status = await readRepositoryStatus(git, repository, { signal })
+      return {
+        ...status,
+        ...(repository.workspacePath !== undefined ? { workspacePath: repository.workspacePath } : {}),
+        ...(repository.workspaceTitle !== undefined ? { workspaceTitle: repository.workspaceTitle } : {}),
+        ...(repository.workspaceKind !== undefined ? { workspaceKind: repository.workspaceKind } : {}),
+        rebase: { inProgress: false, conflicts: [] },
+        merge: { inProgress: false, conflicts: [] },
+        stashes: [],
+        summaryOnly: true,
+      }
+    }
+    const [status, metadata] = await Promise.all([
+      readRepositoryStatus(git, repository, { signal }),
+      readGitMetadata(repository.path),
     ])
     const needStaged = status.staged.length > 0
     const needUnstaged = status.changes.some(entry => entry.status !== 'U')
     const needUntracked = status.changes.some(entry => entry.status === 'U')
     const [numstat, stashes] = await Promise.all([
       needStaged || needUnstaged
-        ? readNumstat(git, repository.path, { needUnstaged, needStaged })
+        ? readNumstat(git, repository.path, { needUnstaged, needStaged, signal })
         : { unstaged: new Map(), staged: new Map() },
-      hasStash ? readStashList(git, repository.path) : [],
+      metadata.hasStash ? readStashList(git, repository.path, { signal }) : [],
       needUntracked ? annotateUntracked(status.changes, repository.path) : Promise.resolve(),
     ])
     for (const entry of status.staged) {
@@ -297,8 +336,8 @@ export function createOperations({ ctx, git, scope, directories, preferences, ge
       ...(repository.workspacePath !== undefined ? { workspacePath: repository.workspacePath } : {}),
       ...(repository.workspaceTitle !== undefined ? { workspaceTitle: repository.workspaceTitle } : {}),
       ...(repository.workspaceKind !== undefined ? { workspaceKind: repository.workspaceKind } : {}),
-      rebase: { inProgress: rebase.inProgress, conflicts },
-      merge: { inProgress: merge.inProgress, conflicts },
+      rebase: { inProgress: metadata.rebase.inProgress, conflicts },
+      merge: { inProgress: metadata.merge.inProgress, conflicts },
       stashes,
     }
   }
@@ -329,22 +368,25 @@ export function createOperations({ ctx, git, scope, directories, preferences, ge
      * @param {{ scope?: unknown }} input 请求参数。
      * @returns {Promise<object>} 扫描结果。
      */
-    async status(input) {
+    async status(input, context = {}) {
       const allScopes = await directories.list()
       const requested = typeof input.scope === 'string' && input.scope.length > 0 ? input.scope : ALL_SCOPES
       const selected = requested === ALL_SCOPES ? allScopes : allScopes.filter(entry => entry.id === requested)
       if (selected.length === 0) throw new ScopeError('未知的扫描范围', 'scope-unknown')
+      const useDiscoveryCache = input.useDiscoveryCache === true
+      const summaryOnly = input.summaryOnly === true
+      const signal = context?.signal
 
       const scanned = []
       const missing = []
       const repositories = []
       const seen = new Set()
       // 扫描工作区目录时也限制并发，避免十几个工作区同时 readdir。
-      const limit = Math.max(1, config.maxConcurrency ?? 4)
+      const limit = Math.max(1, config.maxConcurrency ?? 6)
       const perScope = await mapLimit(selected, limit, async entry => {
         const stats = await fs.stat(entry.path).catch(() => null)
         if (stats === null || !stats.isDirectory()) return { entry, missing: true, found: [] }
-        return { entry, missing: false, found: await discoverRepositories(entry.path, { maxDepth: config.maxScanDepth }) }
+        return { entry, missing: false, found: await discoverRepositoriesCached(entry.path, useDiscoveryCache) }
       })
       for (const result of perScope) {
         if (result.missing) {
@@ -367,7 +409,7 @@ export function createOperations({ ctx, git, scope, directories, preferences, ge
 
       const statuses = await mapLimit(repositories, limit, async repository => {
         try {
-          return await readFullRepositoryStatus(repository)
+          return await readFullRepositoryStatus(repository, { signal, summaryOnly })
         } catch (error) {
           return {
             name: repository.name,
@@ -399,21 +441,23 @@ export function createOperations({ ctx, git, scope, directories, preferences, ge
         missing,
         repositories: statuses,
         total: statuses.reduce((sum, item) => sum + (item.total ?? 0), 0),
+        ...(summaryOnly ? { summaryOnly: true } : {}),
       }
     },
 
     /**
      * 增量读取单个仓库的完整状态（供单仓库写操作后快速刷新，避免全工作区重扫）。
      * @param {{ repo?: unknown }} input 请求参数。
+     * @param {{ signal?: AbortSignal }} [context] 请求上下文。
      * @returns {Promise<{ repository: object }>} 单仓库状态。
      */
-    async repoStatus(input) {
+    async repoStatus(input, context = {}) {
       const repository = await locate(input)
       const fullStatus = await readFullRepositoryStatus({
         path: repository,
         name: path.basename(repository) || repository,
         primary: false,
-      })
+      }, { signal: context?.signal })
       return { repository: fullStatus }
     },
 
@@ -424,6 +468,7 @@ export function createOperations({ ctx, git, scope, directories, preferences, ge
      */
     async addDirectory(input) {
       const scopes = await directories.add(input.path)
+      clearDiscoveryCache()
       return { scopes }
     },
 
@@ -434,23 +479,26 @@ export function createOperations({ ctx, git, scope, directories, preferences, ge
      */
     async removeDirectory(input) {
       const scopes = await directories.remove(input.id)
+      clearDiscoveryCache()
       return { scopes }
     },
 
     /**
      * 生成单文件 diff。
      * @param {{ repo?: unknown, path?: unknown, staged?: unknown }} input 请求参数。
+     * @param {{ signal?: AbortSignal }} [context] 请求上下文。
      * @returns {Promise<object>} diff 结果。
      */
-    async diff(input) {
+    async diff(input, context = {}) {
       const repository = await locate(input)
       const file = await scope.resolveRepositoryPath(repository, input.path)
       const result = await buildFileDiff(git, repository, file.relative, {
         staged: input.staged === true,
         absolutePath: file.absolute,
+        signal: context?.signal,
       })
-      // 只有「工作区 / 已暂存」的文本差异支持 Hunk 与行级操作。
-      const patchable = result.isUntracked !== true && result.binary !== true && /^@@ /m.test(result.text)
+      // 只有「工作区 / 已暂存」且未截断的文本差异支持 Hunk 与行级操作（截断补丁防行号错位）。
+      const patchable = result.isUntracked !== true && result.binary !== true && result.truncated !== true && /^@@ /m.test(result.text)
       return { ...result, path: file.relative, staged: input.staged === true, patchable }
     },
 
@@ -867,14 +915,18 @@ export function createOperations({ ctx, git, scope, directories, preferences, ge
      * @param {{ repo?: unknown }} input 请求参数。
      * @returns {Promise<object>} 分支列表。
      */
-    async branches(input) {
+    async branches(input, context = {}) {
       const repository = await locate(input)
-      const [status, rebase] = await Promise.all([statusOf(repository), readRebaseState(repository)])
-      const branches = await readBranches(git, repository, status.branch)
+      const signal = context?.signal
+      const [head, rebase] = await Promise.all([
+        readHeadRef(git, repository, { signal }),
+        readRebaseState(repository),
+      ])
+      const branches = await readBranches(git, repository, head.branch, { signal })
       return {
-        current: status.branch,
-        detached: status.detached,
-        oid: status.oid,
+        current: head.branch,
+        detached: head.detached,
+        oid: head.oid,
         rebaseInProgress: rebase.inProgress,
         ...branches,
       }
@@ -882,6 +934,7 @@ export function createOperations({ ctx, git, scope, directories, preferences, ge
 
     /**
      * 切换分支：本地分支直接切换；远程分支在本地无同名时用 `--track` 建立跟踪分支。
+     * 使用 `git show-ref --verify --quiet` 直接核验引用，避免先跑全量 status 与 for-each-ref。
      * @param {{ repo?: unknown, branch?: unknown, remote?: unknown }} input 请求参数。
      * @returns {Promise<object>} 执行结果。
      */
@@ -892,25 +945,24 @@ export function createOperations({ ctx, git, scope, directories, preferences, ge
         if (rebase.inProgress) throw new GitError('仓库正在变基中，请先完成或中止变基再切换分支', { code: 'rebase-in-progress' })
         const branch = typeof input.branch === 'string' ? input.branch.trim() : ''
         if (branch === '') throw new ScopeError('缺少分支名', 'branch-required')
-        const status = await statusOf(repository)
-        const { local, remote } = await readBranches(git, repository, status.branch)
         const isRemote = input.remote === true
 
         if (isRemote) {
-          const target = remote.find(entry => entry.name === branch)
-          if (target === undefined) throw new ScopeError('远程分支不存在', 'branch-not-found')
+          const remoteRef = await git.safe(repository, ['show-ref', '--verify', '--quiet', `refs/remotes/${branch}`])
+          if (!remoteRef.ok) throw new ScopeError('远程分支不存在', 'branch-not-found')
           const shortName = branch.includes('/') ? branch.slice(branch.indexOf('/') + 1) : branch
-          const existing = local.find(entry => entry.name === shortName)
-          if (existing !== undefined) {
+          const localRef = await git.safe(repository, ['show-ref', '--verify', '--quiet', `refs/heads/${shortName}`])
+          if (localRef.ok) {
             // 本地已有同名分支：直接切过去，不覆盖、不强制。
-            return switchTo(repository, existing.name)
+            return switchTo(repository, shortName)
           }
           const tracked = await git.safe(repository, ['checkout', '--track', branch])
           if (tracked.ok) return { branch: shortName, tracking: branch, output: tracked.stdout.trim() }
           throw checkoutFailure(tracked)
         }
 
-        if (!local.some(entry => entry.name === branch)) throw new ScopeError('本地分支不存在', 'branch-not-found')
+        const localRef = await git.safe(repository, ['show-ref', '--verify', '--quiet', `refs/heads/${branch}`])
+        if (!localRef.ok) throw new ScopeError('本地分支不存在', 'branch-not-found')
         return switchTo(repository, branch)
       })
     },
@@ -937,37 +989,43 @@ export function createOperations({ ctx, git, scope, directories, preferences, ge
      * @param {{ repo?: unknown, limit?: unknown, skip?: unknown, includeMerges?: unknown, query?: unknown }} input 请求参数。
      * @returns {Promise<object>} 一页提交。
      */
-    async history(input) {
+    async history(input, context = {}) {
       const repository = await locate(input)
-      const status = await statusOf(repository)
-      const page = await readHistory(git, repository, {
-        limit: Number(input.limit ?? 30),
-        skip: Number(input.skip ?? 0),
-        includeMerges: input.includeMerges === true,
-        query: typeof input.query === 'string' ? input.query : '',
-      })
-      return { ...page, branch: status.branch, detached: status.detached, oid: status.oid }
+      const signal = context?.signal
+      const [head, page] = await Promise.all([
+        readHeadRef(git, repository, { signal }),
+        readHistory(git, repository, {
+          limit: Number(input.limit ?? 30),
+          skip: Number(input.skip ?? 0),
+          includeMerges: input.includeMerges === true,
+          query: typeof input.query === 'string' ? input.query : '',
+          signal,
+        }),
+      ])
+      return { ...page, branch: head.branch, detached: head.detached, oid: head.oid }
     },
 
     /**
      * 读取某次提交的文件清单。
      * @param {{ repo?: unknown, commit?: unknown, isMerge?: unknown }} input 请求参数。
+     * @param {{ signal?: AbortSignal }} [context] 请求上下文。
      * @returns {Promise<object>} 文件清单。
      */
-    async commitFiles(input) {
+    async commitFiles(input, context = {}) {
       const repository = await locate(input)
-      return readCommitFiles(git, repository, { commit: input.commit, isMerge: input.isMerge === true })
+      return readCommitFiles(git, repository, { commit: input.commit, isMerge: input.isMerge === true, signal: context?.signal })
     },
 
     /**
      * 读取某次提交中某个文件的补丁（只读）。
      * @param {{ repo?: unknown, commit?: unknown, path?: unknown, isMerge?: unknown }} input 请求参数。
+     * @param {{ signal?: AbortSignal }} [context] 请求上下文。
      * @returns {Promise<object>} 补丁内容。
      */
-    async commitDiff(input) {
+    async commitDiff(input, context = {}) {
       const repository = await locate(input)
       const file = await scope.resolveRepositoryPath(repository, input.path)
-      return readCommitFileDiff(git, repository, { commit: input.commit, path: file.relative, isMerge: input.isMerge === true })
+      return readCommitFileDiff(git, repository, { commit: input.commit, path: file.relative, isMerge: input.isMerge === true, signal: context?.signal })
     },
 
     /**
@@ -995,13 +1053,17 @@ export function createOperations({ ctx, git, scope, directories, preferences, ge
      * @param {{ repo?: unknown }} input 请求参数。
      * @returns {Promise<object>} 生成结果。
      */
-    async generateMessage(input) {
+    async generateMessage(input, context = {}) {
       const repository = await locate(input)
-      const status = await statusOf(repository)
+      const signal = context?.signal
+      const status = await readRepositoryStatus(git, { path: repository, name: path.basename(repository) || repository, primary: false }, { signal })
       const hasStaged = status.staged.length > 0
-      const diffResult = hasStaged
-        ? await git.safe(repository, ['diff', '--cached', '--no-color', '--no-ext-diff'])
-        : await git.safe(repository, ['diff', '--no-color', '--no-ext-diff'])
+      const diffArgs = hasStaged
+        ? ['diff', '--cached', '--no-color', '--no-ext-diff']
+        : ['diff', '--no-color', '--no-ext-diff']
+      const diffResult = typeof git.streamHead === 'function'
+        ? await git.streamHead(repository, diffArgs, { maxChars: MODEL_DIFF_LIMIT + 1024, signal })
+        : await git.safe(repository, diffArgs, { signal })
       if (!diffResult.ok) throw new GitError(diffResult.summary === '' ? '读取 diff 失败' : diffResult.summary, { code: 'diff-failed' })
       const diffText = diffResult.stdout.length > MODEL_DIFF_LIMIT ? diffResult.stdout.slice(0, MODEL_DIFF_LIMIT) : diffResult.stdout
       return generator({
@@ -1040,10 +1102,10 @@ export function createOperations({ ctx, git, scope, directories, preferences, ge
      * @param {{ repo?: unknown, index?: unknown }} input 请求参数。
      * @returns {Promise<object>} 补丁内容。
      */
-    async stashDiff(input) {
+    async stashDiff(input, context = {}) {
       const repository = await locate(input)
       const stash = await resolveStash(repository, input.index)
-      const diff = await readStashDiff(git, repository, stash.ref)
+      const diff = await readStashDiff(git, repository, stash.ref, { signal: context?.signal })
       return { ...diff, ref: stash.ref, message: stash.message, timestamp: stash.timestamp, index: stash.index }
     },
 

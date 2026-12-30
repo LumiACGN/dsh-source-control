@@ -59,6 +59,10 @@ export function apply(ctx, rawConfig) {
   const operations = createOperations({ ctx, git, scope, directories, preferences, generator, config })
   const handler = createApiHandler({ operations, apiPath: API_PATH })
   ctx.effect(
+    () => () => { if (typeof git.dispose === 'function') git.dispose() },
+    'source-control: git cleanup',
+  )
+  ctx.effect(
     () => ctx.webServer.register({ kind: 'prefix', path: API_PATH, handler }),
     'source-control: git api route',
   )

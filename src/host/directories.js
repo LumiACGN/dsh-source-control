@@ -208,17 +208,37 @@ export function createDirectoryRegistry(ctx, config = {}) {
     return scopes
   }
 
+  /** 根目录 realpath 短 TTL 缓存（5 秒，上限 256 项），增删目录时立即失效。 */
+  const REALPATH_CACHE_TTL_MS = 5_000
+  const REALPATH_CACHE_MAX = 256
+  const realPathCache = new Map()
+
+  function clearRealPathCache() {
+    realPathCache.clear()
+  }
+
+  async function cachedRealPath(target) {
+    const key = pathKey(target)
+    const now = Date.now()
+    const hit = realPathCache.get(key)
+    if (hit !== undefined && now < hit.expiresAt) return hit.value
+    const real = await fs.realpath(target).catch(() => null)
+    if (realPathCache.size >= REALPATH_CACHE_MAX) {
+      const oldest = realPathCache.keys().next().value
+      if (oldest !== undefined) realPathCache.delete(oldest)
+    }
+    realPathCache.set(key, { value: real, expiresAt: now + REALPATH_CACHE_TTL_MS })
+    return real
+  }
+
   /**
-   * 允许 Git 操作覆盖的根目录集合。
+   * 允许 Git 操作覆盖的根目录集合（并行解析并带短 TTL 缓存）。
    * @returns {Promise<string[]>} 真实路径列表。
    */
   async function allowedRoots() {
-    const roots = []
-    for (const scope of await list()) {
-      const real = await fs.realpath(scope.path).catch(() => null)
-      if (real !== null) roots.push(real)
-    }
-    return roots
+    const scopes = await list()
+    const resolved = await Promise.all(scopes.map(scope => cachedRealPath(scope.path)))
+    return resolved.filter(item => item !== null)
   }
 
   /**
@@ -239,6 +259,7 @@ export function createDirectoryRegistry(ctx, config = {}) {
     }
     if (!manual.some(entry => pathKey(entry.path) === pathKey(real))) {
       manual.push({ id: `manual:${pathKey(real)}`, title: path.basename(real) || real, path: real, kind: 'manual' })
+      clearRealPathCache()
       await save()
     }
     return list()
@@ -254,7 +275,10 @@ export function createDirectoryRegistry(ctx, config = {}) {
     if (typeof input !== 'string' || input.length === 0) throw new ScopeError('缺少目录标识', 'directory-required')
     const before = manual.length
     manual = manual.filter(entry => entry.id !== input && pathKey(entry.path) !== pathKey(input))
-    if (manual.length !== before) await save()
+    if (manual.length !== before) {
+      clearRealPathCache()
+      await save()
+    }
     return list()
   }
 

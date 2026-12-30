@@ -222,6 +222,9 @@ window.__ModuleLoader__.load({
         noUpstream: 'No upstream',
         truncated: 'Diff truncated',
         clean: 'No changes',
+        showMoreFiles: 'Show more ({remaining} remaining)',
+        showAllFiles: 'Show all',
+        longLineTruncated: '{count} chars',
         selectFileTitle: 'Select a file to view its diff',
         selectFileHint: 'Click any changed file on the left; operations appear in the diff header.',
         overviewTitle: 'Repository overview',
@@ -432,6 +435,9 @@ window.__ModuleLoader__.load({
         noUpstream: '未设置上游',
         truncated: '差异已截断',
         clean: '没有改动',
+        showMoreFiles: '显示更多（剩余 {remaining} 项）',
+        showAllFiles: '全部显示',
+        longLineTruncated: '{count} 字符',
         selectFileTitle: '选择一个文件查看 Diff',
         selectFileHint: '点击左侧任意改动文件，暂存/丢弃按钮会出现在 Diff 顶部。',
         overviewTitle: '仓库概览',
@@ -617,6 +623,9 @@ window.__ModuleLoader__.load({
       }
     }
 
+    /** 安全包装 React.memo（兼容单测假 React）。 */
+    const memo = typeof React.memo === 'function' ? React.memo : component => component
+
     /**
      * 订阅整份状态。
      * @param {ReturnType<typeof createStore>} store 仓库。
@@ -630,6 +639,25 @@ window.__ModuleLoader__.load({
         const [state, setState] = React.useState(store.getState())
         React.useEffect(() => store.subscribe(() => setState(store.getState())), [store])
         return state
+      }
+
+    /**
+     * 细粒度订阅 store 中的单个切片（如角标仅订阅 total，打字/选行零重渲染）。
+     * @param {ReturnType<typeof createStore>} store 仓库。
+     * @param {(state: Record<string, any>) => any} selector 切片选择器。
+     * @returns {any} 切片值。
+     */
+    const useStoreSelector = typeof React.useSyncExternalStore === 'function'
+      ? function useStoreSelector(store, selector) {
+        return React.useSyncExternalStore(store.subscribe, () => selector(store.getState()), () => selector(store.getState()))
+      }
+      : function useStoreSelector(store, selector) {
+        const [slice, setSlice] = React.useState(() => selector(store.getState()))
+        React.useEffect(() => store.subscribe(() => {
+          const next = selector(store.getState())
+          setSlice(prev => (Object.is(prev, next) ? prev : next))
+        }), [store])
+        return slice
       }
 
     // ------------------------------------------------------------ 图标（内联 SVG）
@@ -831,7 +859,7 @@ window.__ModuleLoader__.load({
      * @param {{ name: string, size?: number }} props 属性。
      * @returns {object} 元素。
      */
-    function FileIcon({ name, size }) {
+    const FileIcon = memo(function FileIcon({ name, size }) {
       const edge = size ?? 16
       const fallback = fallbackFileSvg(edge)
       const frame = content => h('span', {
@@ -843,7 +871,7 @@ window.__ModuleLoader__.load({
         return frame(h(SafeBoundary, { fallback }, h(PRIMITIVES.FileTypeIcon, { path: String(name ?? ''), size: edge })))
       }
       return frame(fallback)
-    }
+    })
 
     // -------------------------------------------------------------- 控制器
 
@@ -902,6 +930,9 @@ window.__ModuleLoader__.load({
       let pollTimer = null
       let visibilityHandler = null
       let focusHandler = null
+      let panelActive = false
+      let needsFullHydrate = false
+      let lastFullRefreshAt = 0
       let silentRefreshing = false
       let statusSeq = 0
       const repoVersions = new Map()
@@ -911,20 +942,72 @@ window.__ModuleLoader__.load({
         repoVersions.set(repoPath, next)
         return next
       }
-      // 递增请求序号：丢弃慢返回的过期异步响应，防止覆盖最新视图。
+      // 递增请求序号 + AbortController：丢弃并中止过期的只读异步请求。
       let diffSeq = 0
       let stashDiffSeq = 0
       let commitDiffSeq = 0
       let appsSeq = 0
       let historySeq = 0
+      const abortControllers = new Map()
+      const nextSignal = channel => {
+        const prev = abortControllers.get(channel)
+        if (prev !== undefined) {
+          try { prev.abort() } catch { /* 忽略 */ }
+          abortControllers.delete(channel)
+        }
+        if (typeof AbortController !== 'function') return undefined
+        const ctrl = new AbortController()
+        abortControllers.set(channel, ctrl)
+        return ctrl.signal
+      }
+      const clearAbortChannel = channel => {
+        const prev = abortControllers.get(channel)
+        if (prev !== undefined) {
+          try { prev.abort() } catch { /* 忽略 */ }
+          abortControllers.delete(channel)
+        }
+      }
+      // 「打开方式」应用列表按扩展名 LRU 缓存（32 项，5 分钟 TTL），右键同类文件 0ms 秒开不闪烁。
+      const APP_CACHE_MAX = 32
+      const APP_CACHE_TTL_MS = 5 * 60_000
+      const appsCache = new Map()
+      const appCacheKey = relativePath => {
+        const raw = String(relativePath ?? '').replace(/\\/g, '/')
+        const base = raw.slice(raw.lastIndexOf('/') + 1).toLowerCase()
+        const dot = base.lastIndexOf('.')
+        return dot > 0 ? base.slice(dot) : `file:${base}`
+      }
+      const getCachedApplications = relativePath => {
+        const key = appCacheKey(relativePath)
+        const hit = appsCache.get(key)
+        if (hit === undefined) return null
+        if (Date.now() >= hit.expiresAt) {
+          appsCache.delete(key)
+          return null
+        }
+        // LRU 续期
+        appsCache.delete(key)
+        appsCache.set(key, hit)
+        return hit.list
+      }
+      const setCachedApplications = (relativePath, list) => {
+        const key = appCacheKey(relativePath)
+        if (appsCache.has(key)) appsCache.delete(key)
+        else if (appsCache.size >= APP_CACHE_MAX) {
+          const oldest = appsCache.keys().next().value
+          if (oldest !== undefined) appsCache.delete(oldest)
+        }
+        appsCache.set(key, { list, expiresAt: Date.now() + APP_CACHE_TTL_MS })
+      }
 
       /**
        * 调用宿主端接口。
        * @param {string} action 操作名。
        * @param {Record<string, any>} [payload] 参数。
+       * @param {{ signal?: AbortSignal }} [callOptions] 请求选项。
        * @returns {Promise<any>} 返回值。
        */
-      async function call(action, payload) {
+      async function call(action, payload, callOptions = {}) {
         let response
         try {
           response = await fetch(`${API_PATH}/${action}`, {
@@ -934,8 +1017,14 @@ window.__ModuleLoader__.load({
               'x-dsh-source-control': '1',
             },
             body: JSON.stringify(payload ?? {}),
+            ...(callOptions.signal !== undefined ? { signal: callOptions.signal } : {}),
           })
         } catch (error) {
+          if (error?.name === 'AbortError' || callOptions.signal?.aborted === true) {
+            const abortErr = new Error('请求已取消')
+            abortErr.name = 'AbortError'
+            throw abortErr
+          }
           throw new Error(`无法连接宿主端：${error instanceof Error ? error.message : String(error)}`)
         }
         const data = await response.json().catch(() => null)
@@ -1015,10 +1104,40 @@ window.__ModuleLoader__.load({
             pollMs: typeof data?.limits?.pollIntervalMs === 'number' ? data.limits.pollIntervalMs : 20_000,
             storePath: typeof data?.store === 'string' ? data.store : '',
           })
-          await refresh()
+          await refresh({ summaryOnly: !panelActive })
           startPolling()
         } catch (error) {
           store.setState({ loading: false, error: error instanceof Error ? error.message : String(error) })
+        }
+      }
+
+      /**
+       * 清理已不在当前全量仓库列表中的过期状态键（仅清理空草稿，永不丢弃用户输入的提交信息）。
+       * @param {Record<string, any>} state 旧状态。
+       * @param {object[]} repositories 当前全量仓库列表。
+       * @returns {Record<string, any>} 清理后的状态补丁。
+       */
+      function pruneStaleState(state, repositories) {
+        const live = new Set(repositories.map(repo => repo.path))
+        for (const key of repoVersions.keys()) {
+          if (!live.has(key)) repoVersions.delete(key)
+        }
+        const pruneBoolMap = map => {
+          const out = {}
+          for (const [key, value] of Object.entries(map ?? {})) {
+            if (live.has(key)) out[key] = value
+          }
+          return out
+        }
+        const draft = {}
+        for (const [key, value] of Object.entries(state.draft ?? {})) {
+          if (live.has(key) || (typeof value === 'string' && value !== '')) draft[key] = value
+        }
+        return {
+          expanded: pruneBoolMap(state.expanded),
+          touched: pruneBoolMap(state.touched),
+          stashExpanded: pruneBoolMap(state.stashExpanded),
+          draft,
         }
       }
 
@@ -1027,10 +1146,12 @@ window.__ModuleLoader__.load({
        * - 静默轮询/聚焦刷新并发时合并为一次；
        * - 显式刷新绝不会被后台静默刷新吞掉；
        * - 响应回来时保留期间已被单仓库增量刷新或乐观更新推进过的仓库。
-       * @param {{ silent?: boolean, reloadDiff?: boolean }} [options] 选项。
+       * @param {{ silent?: boolean, reloadDiff?: boolean, summaryOnly?: boolean, useDiscoveryCache?: boolean }} [options] 选项。
        */
       async function refresh(options = {}) {
         const silent = options.silent === true
+        const summaryOnly = options.summaryOnly === true
+        const useDiscoveryCache = options.useDiscoveryCache === true
         if (!store.getState().booted) {
           await boot()
           return
@@ -1039,28 +1160,66 @@ window.__ModuleLoader__.load({
         if (silent) silentRefreshing = true
         const seq = ++statusSeq
         const snapshotVersions = new Map(repoVersions)
+        const requestScope = store.getState().scope
         if (!silent) store.setState({ loading: true })
         try {
-          const data = await call('status', { scope: store.getState().scope })
+          const payload = {
+            scope: requestScope,
+            ...(useDiscoveryCache ? { useDiscoveryCache: true } : {}),
+            ...(summaryOnly ? { summaryOnly: true } : {}),
+          }
+          const data = await call('status', payload)
           if (seq !== statusSeq) return
+          const isSummaryResponse = summaryOnly || data?.summaryOnly === true
+          if (isSummaryResponse) needsFullHydrate = true
+          else {
+            needsFullHydrate = false
+            lastFullRefreshAt = Date.now()
+          }
           const incoming = Array.isArray(data?.repositories) ? data.repositories : []
           store.setState(state => {
             const existingByPath = new Map(state.repositories.map(repo => [repo.path, repo]))
             const repositories = incoming.map(repo => {
+              const existing = existingByPath.get(repo.path)
               const currentVersion = getRepoVersion(repo.path)
               const snapVersion = snapshotVersions.get(repo.path) ?? 0
               if (currentVersion !== snapVersion) {
-                return existingByPath.get(repo.path) ?? repo
+                return existing ?? repo
+              }
+              if (isSummaryResponse && existing !== undefined && existing.summaryOnly !== true) {
+                return {
+                  ...existing,
+                  branch: repo.branch,
+                  detached: repo.detached,
+                  oid: repo.oid,
+                  upstream: repo.upstream,
+                  ahead: repo.ahead,
+                  behind: repo.behind,
+                  total: repo.total,
+                  staged: repo.staged.map(entry => {
+                    const prev = (existing.staged ?? []).find(item => item.path === entry.path)
+                    return prev !== undefined ? { ...prev, ...entry } : entry
+                  }),
+                  changes: repo.changes.map(entry => {
+                    const prev = (existing.changes ?? []).find(item => item.path === entry.path)
+                    return prev !== undefined ? { ...prev, ...entry } : entry
+                  }),
+                }
               }
               return repo
             })
-            const expanded = { ...state.expanded }
+            const pruned = !isSummaryResponse && requestScope === 'all'
+              ? pruneStaleState(state, repositories)
+              : null
+            const expanded = { ...(pruned !== null ? pruned.expanded : state.expanded) }
+            const touched = pruned !== null ? pruned.touched : state.touched
             // 只有用户没手动动过的仓库才跟随「有改动就展开、干净就折叠」的默认策略。
             for (const repo of repositories) {
-              if (state.touched[repo.path] === true) continue
+              if (touched[repo.path] === true) continue
               expanded[repo.path] = hasUncommitted(repo)
             }
             return {
+              ...(pruned !== null ? { touched, stashExpanded: pruned.stashExpanded, draft: pruned.draft } : {}),
               repositories,
               scopes: Array.isArray(data?.scopes) ? data.scopes : state.scopes,
               scanned: Array.isArray(data?.scanned) ? data.scanned : [],
@@ -1071,7 +1230,9 @@ window.__ModuleLoader__.load({
               error: null,
             }
           })
-          syncSelectionAfterRefresh({ reloadDiff: options.reloadDiff === true })
+          if (!isSummaryResponse) {
+            syncSelectionAfterRefresh({ reloadDiff: options.reloadDiff === true })
+          }
         } catch (error) {
           if (seq === statusSeq) {
             store.setState({ loading: false, error: error instanceof Error ? error.message : String(error) })
@@ -1241,33 +1402,50 @@ window.__ModuleLoader__.load({
         }
       }
 
-      /** 聚焦/可见性自动刷新节流：4 秒内的重复触发会被丢弃。 */
-      const AUTO_REFRESH_INTERVAL_MS = 4000
+      /** 聚焦/可见性自动刷新节流：面板打开时 4s，隐藏后台态 15s。 */
+      const AUTO_REFRESH_ACTIVE_MS = 4_000
+      const AUTO_REFRESH_IDLE_MS = 15_000
       let lastAutoRefresh = 0
 
       /**
-       * 静默刷新（节流）。
+       * 静默刷新（节流；面板隐藏时自动降级为仅更新角标的 summaryOnly 轻量模式）。
        * @param {string} reason 触发来源，仅用于调试。
        */
       function autoRefresh(reason) {
         const now = Date.now()
-        if (now - lastAutoRefresh < AUTO_REFRESH_INTERVAL_MS) return
+        const throttle = panelActive ? AUTO_REFRESH_ACTIVE_MS : AUTO_REFRESH_IDLE_MS
+        if (now - lastAutoRefresh < throttle) return
         lastAutoRefresh = now
         if (document.visibilityState === 'hidden' && reason !== 'focus') return
-        void refresh({ silent: true })
+        void refresh({ silent: true, useDiscoveryCache: true, summaryOnly: !panelActive })
       }
 
       /**
-       * 启动轮询 + 聚焦/可见性刷新。
+       * 通知控制器主面板当前是否挂载/打开，用于智能退避轮询与切回瞬间补齐完整数据。
+       * @param {boolean} active 是否打开。
+       */
+      function setPanelActive(active) {
+        const next = active === true
+        if (panelActive === next) return
+        panelActive = next
+        if (store.getState().booted) startPolling()
+        if (next && store.getState().booted && (needsFullHydrate || Date.now() - lastFullRefreshAt > AUTO_REFRESH_ACTIVE_MS)) {
+          void refresh({ silent: true, useDiscoveryCache: true })
+        }
+      }
+
+      /**
+       * 启动轮询 + 聚焦/可见性刷新（面板未打开时周期退避至 ≥60s 并走 summaryOnly 轻量模式）。
        */
       function startPolling() {
         stopPolling()
         const { pollMs } = store.getState()
         if (pollMs > 0) {
+          const interval = panelActive ? pollMs : Math.max(pollMs * 3, 60_000)
           pollTimer = window.setInterval(() => {
             if (document.visibilityState === 'hidden') return
-            void refresh({ silent: true })
-          }, pollMs)
+            void refresh({ silent: true, useDiscoveryCache: true, summaryOnly: !panelActive })
+          }, interval)
         }
         // 从外部编辑器切回 DSH 时静默刷新一次。
         visibilityHandler = () => { if (document.visibilityState === 'visible') autoRefresh('visibility') }
@@ -1588,6 +1766,8 @@ window.__ModuleLoader__.load({
         const repoPath = repo.path
         const seq = ++stashDiffSeq
         diffSeq += 1
+        clearAbortChannel('diff')
+        const signal = nextSignal('stashDiff')
         store.setState({
           menu: null,
           overviewRepo: repoPath,
@@ -1612,7 +1792,7 @@ window.__ModuleLoader__.load({
           },
         })
         try {
-          const data = await call('stashDiff', { repo: repoPath, index: stash.index })
+          const data = await call('stashDiff', { repo: repoPath, index: stash.index }, { signal })
           if (seq !== stashDiffSeq) return
           store.setState(state => (state.diff === null || state.diff.kind !== 'stash' || state.diff.repoPath !== repoPath || state.diff.ref !== stash.ref ? {} : {
             diff: {
@@ -1621,11 +1801,12 @@ window.__ModuleLoader__.load({
               text: typeof data?.text === 'string' ? data.text : '',
               added: data?.added ?? 0,
               removed: data?.removed ?? 0,
+              truncated: data?.truncated === true,
               message: typeof data?.message === 'string' ? data.message : state.diff.message,
             },
           }))
         } catch (error) {
-          if (seq !== stashDiffSeq) return
+          if (error?.name === 'AbortError' || seq !== stashDiffSeq) return
           store.setState(state => (state.diff === null || state.diff.kind !== 'stash' || state.diff.repoPath !== repoPath || state.diff.ref !== stash.ref ? {} : {
             diff: { ...state.diff, loading: false, error: error instanceof Error ? error.message : String(error) },
           }))
@@ -2007,6 +2188,7 @@ window.__ModuleLoader__.load({
         const query = options.query !== undefined ? String(options.query).trim() : (current.query ?? '')
         const skip = reset ? 0 : current.commits.length
         const seq = ++historySeq
+        const signal = nextSignal('history')
         store.setState(state => (state.history === null ? {} : {
           history: { ...state.history, query, loading: reset, loadingMore: !reset, error: null },
         }))
@@ -2017,7 +2199,7 @@ window.__ModuleLoader__.load({
             skip,
             includeMerges: !store.getState().historyHideMerges,
             query,
-          })
+          }, { signal })
           if (seq !== historySeq) return
           store.setState(state => {
             if (state.history === null || state.history.repoPath !== repo.path) return {}
@@ -2036,7 +2218,7 @@ window.__ModuleLoader__.load({
             }
           })
         } catch (error) {
-          if (seq !== historySeq) return
+          if (error?.name === 'AbortError' || seq !== historySeq) return
           store.setState(state => (state.history === null ? {} : {
             history: { ...state.history, loading: false, loadingMore: false, error: error instanceof Error ? error.message : String(error) },
           }))
@@ -2148,11 +2330,12 @@ window.__ModuleLoader__.load({
         if (current === null) return
         const isMerge = current.selectedIsMerge === true
         const seq = ++commitDiffSeq
+        const signal = nextSignal('commitDiff')
         store.setState(state => (state.history === null ? {} : {
           history: { ...state.history, diff: { loading: true, hash, path, text: '', error: null, added: 0, removed: 0, truncated: false } },
         }))
         try {
-          const data = await call('commitDiff', { repo: current.repoPath, commit: hash, path, isMerge })
+          const data = await call('commitDiff', { repo: current.repoPath, commit: hash, path, isMerge }, { signal })
           if (seq !== commitDiffSeq) return
           store.setState(state => {
             if (state.history === null || state.history.diff === null || state.history.diff.hash !== hash || state.history.diff.path !== path) return {}
@@ -2171,7 +2354,7 @@ window.__ModuleLoader__.load({
             }
           })
         } catch (error) {
-          if (seq !== commitDiffSeq) return
+          if (error?.name === 'AbortError' || seq !== commitDiffSeq) return
           store.setState(state => (state.history === null || state.history.diff === null || state.history.diff.hash !== hash || state.history.diff.path !== path ? {} : {
             history: { ...state.history, diff: { ...state.history.diff, loading: false, error: error instanceof Error ? error.message : String(error) } },
           }))
@@ -2279,16 +2462,18 @@ window.__ModuleLoader__.load({
        */
       async function loadApplications(repo, relativePath) {
         const seq = ++appsSeq
+        const signal = nextSignal('apps')
         const same = menu => menu !== null && menu.repoPath === repo.path && menu.path === relativePath
         try {
-          const result = await call('fileApplications', { repo: repo.path, path: relativePath })
+          const result = await call('fileApplications', { repo: repo.path, path: relativePath }, { signal })
           if (seq !== appsSeq) return
+          const list = Array.isArray(result?.applications) ? result.applications : []
+          setCachedApplications(relativePath, list)
           const current = store.getState().contextMenu
           if (!same(current)) return
-          const list = Array.isArray(result?.applications) ? result.applications : []
           store.setState({ contextMenu: { ...current, applications: list } })
-        } catch {
-          if (seq !== appsSeq) return
+        } catch (error) {
+          if (error?.name === 'AbortError' || seq !== appsSeq) return
           const current = store.getState().contextMenu
           if (!same(current)) return
           store.setState({ contextMenu: { ...current, applications: [] } })
@@ -2307,6 +2492,7 @@ window.__ModuleLoader__.load({
         const resolvedStaged = typeof staged === 'boolean'
           ? staged
           : findEntry(repo, entry.path)?.staged === true
+        const cachedApps = getCachedApplications(entry.path)
         store.setState({
           contextMenu: {
             repoPath: repo.path,
@@ -2317,11 +2503,11 @@ window.__ModuleLoader__.load({
             sessionId: sessionTarget(absolutePath),
             x: position.x,
             y: position.y,
-            applications: null,
+            applications: cachedApps,
           },
           menu: null,
         })
-        void loadApplications(repo, entry.path)
+        if (cachedApps === null) void loadApplications(repo, entry.path)
       }
 
       /**
@@ -2587,6 +2773,8 @@ window.__ModuleLoader__.load({
         const isStaged = staged === true
         const seq = ++diffSeq
         stashDiffSeq += 1
+        clearAbortChannel('stashDiff')
+        const signal = nextSignal('diff')
         store.setState({
           menu: null,
           overviewRepo: repoPath,
@@ -2596,7 +2784,7 @@ window.__ModuleLoader__.load({
           diff: { loading: true, repoPath, repoName: repo.name, path: filePath, staged: isStaged, text: '', error: null, added: 0, removed: 0, isUntracked: false, truncated: false },
         })
         try {
-          const data = await call('diff', { repo: repoPath, path: filePath, staged: isStaged })
+          const data = await call('diff', { repo: repoPath, path: filePath, staged: isStaged }, { signal })
           if (seq !== diffSeq) return
           store.setState(state => (state.diff === null || state.diff.kind === 'stash' || state.diff.repoPath !== repoPath || state.diff.path !== filePath || state.diff.staged !== isStaged ? {} : {
             diff: {
@@ -2612,7 +2800,7 @@ window.__ModuleLoader__.load({
             },
           }))
         } catch (error) {
-          if (seq !== diffSeq) return
+          if (error?.name === 'AbortError' || seq !== diffSeq) return
           store.setState(state => (state.diff === null || state.diff.kind === 'stash' || state.diff.repoPath !== repoPath || state.diff.path !== filePath || state.diff.staged !== isStaged ? {} : {
             diff: { ...state.diff, loading: false, error: error instanceof Error ? error.message : String(error) },
           }))
@@ -2632,10 +2820,14 @@ window.__ModuleLoader__.load({
         await setScope(scope)
       }
 
-      /** 释放定时器与轮询。 */
+      /** 释放定时器、轮询与进行中的只读请求。 */
       function dispose() {
         for (const timer of timers) window.clearTimeout(timer)
         timers.clear()
+        for (const ctrl of abortControllers.values()) {
+          try { ctrl.abort() } catch { /* 忽略 */ }
+        }
+        abortControllers.clear()
         stopPolling()
       }
 
@@ -2643,6 +2835,7 @@ window.__ModuleLoader__.load({
         store,
         boot,
         refresh,
+        setPanelActive,
         dispose,
         toggleRepo,
         selectOverview,
@@ -2985,8 +3178,12 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
 .dsc-right-head{flex:none;display:flex;align-items:center;gap:8px;padding:7px 12px;border-bottom:1px solid var(--dsc-border);background:var(--dsc-surface);flex-wrap:wrap}
 .dsc-path{min-width:0;flex:1;font-family:var(--dsc-mono);font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dsc-pill{flex:none;font-size:10px;border:1px solid var(--dsc-border-strong);border-radius:9px;padding:0 6px;line-height:16px;color:var(--dsc-dim)}
-.dsc-right-body{flex:1;min-height:0;overflow:auto;font-family:var(--dsc-mono);font-size:11.5px;line-height:1.55;background:var(--dsc-surface)}
-.dsc-diff-row{display:flex;white-space:pre;min-width:max-content}
+.dsc-right-body{flex:1;min-height:0;overflow:auto;font-family:var(--dsc-mono);font-size:11.5px;line-height:20px;background:var(--dsc-surface)}
+.dsc-diff-row{display:flex;align-items:center;height:20px;line-height:20px;white-space:pre;min-width:max-content}
+.dsc-more-rows{display:flex;align-items:center;justify-content:center;gap:8px;padding:6px 4px 2px}
+.dsc-more-link{height:22px;padding:0 10px;border:1px solid var(--dsc-border);border-radius:6px;background:var(--dsc-surface-2);color:var(--dsc-dim);font:inherit;font-size:11px;cursor:pointer}
+.dsc-more-link:hover{background:var(--dsc-hover);color:var(--dsc-text);border-color:var(--dsc-border-strong)}
+.dsc-long-badge{flex:none;margin-left:6px;padding:0 5px;border:1px solid var(--dsc-border-strong);border-radius:4px;background:var(--dsc-surface-2);color:var(--dsc-faint);font-size:9.5px;line-height:14px}
 .dsc-ln{flex:none;width:44px;padding:0 6px;text-align:right;color:var(--dsc-faint);user-select:none;font-size:10.5px;border-right:1px solid var(--dsc-border)}
 .dsc-code{flex:1;padding:0 10px 0 8px}
 .dsc-add{background:var(--dsw-alias-file-diff-added-bg,rgba(26,127,55,.1))}
@@ -3048,12 +3245,13 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
 
     // ---------------------------------------------------------------- 组件
 
-    /**
-     * 图标按钮。
-     * @param {{ title: string, onClick?: Function, disabled?: boolean, children: any, tone?: string, active?: boolean }} props 属性。
-     * @returns {object} 元素。
-     */
-    function IconButton({ title, onClick, disabled, children, tone, active }) {
+    /** 静态样式标签（memo 化，避免面板重渲染时反复比对 22KB CSS 文本）。 */
+    const StyleTag = memo(function StyleTag() {
+      return h('style', null, STYLES)
+    })
+
+    /** 图标按钮。 */
+    const IconButton = memo(function IconButton({ title, onClick, disabled, children, tone, active }) {
       return h('button', {
         type: 'button',
         className: `dsc-iconbtn${tone === undefined ? '' : ` ${tone}`}${active === true ? ' dsc-on' : ''}`,
@@ -3065,14 +3263,14 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
           if (onClick !== undefined) onClick(event)
         },
       }, children)
-    }
+    })
 
     /**
      * 文件行。
-     * @param {{ file: object, depth: number, staged: boolean, active: boolean, repo: object, controller: object, t: Function }} props 属性。
+     * @param {{ file: object, depth: number, staged: boolean, active: boolean, repo: object, controller: object, t: Function, showDirectory?: boolean }} props 属性。
      * @returns {object} 元素。
      */
-    function FileRow({ file, depth, staged, active, repo, controller, t, showDirectory }) {
+    const FileRow = memo(function FileRow({ file, depth, staged, active, repo, controller, t, showDirectory }) {
       const separator = String(file.path).lastIndexOf('/')
       const directory = separator >= 0 ? String(file.path).slice(0, separator + 1) : ''
       const name = separator >= 0 ? String(file.path).slice(separator + 1) : String(file.path)
@@ -3122,18 +3320,28 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
           staged
             ? null
             : h(IconButton, { key: 'stage', title: t('stage'), onClick: () => { void controller.stage(repo.path, [file.path]) } }, Icons.plus(13))))
-    }
+    })
+
+    /** 大文件列表渐进分片阈值与单次展开步长。 */
+    const FILE_CHUNK_SIZE = 150
 
     /**
-     * 一个更改分组。
-     * @param {{ title: string, entries: object[], staged: boolean, view: string, selection: object | null, repo: object, controller: object, t: Function }} props 属性。
+     * 一个更改分组（树构建 memo 化，超过 150 行自动分片展开以防 DOM 膨胀）。
+     * @param {{ title: string, entries: object[], staged: boolean, view: string, activeFilePath: string | null, activeFileStaged: boolean, repo: object, controller: object, t: Function }} props 属性。
      * @returns {object | null} 元素。
      */
-    function ChangeGroup({ title, entries, staged, view, selection, repo, controller, t }) {
-      if (entries.length === 0) return null
-      const rows = view === 'tree'
+    const ChangeGroup = memo(function ChangeGroup({ title, entries, staged, view, activeFilePath, activeFileStaged, repo, controller, t }) {
+      const [visibleLimit, setVisibleLimit] = React.useState(FILE_CHUNK_SIZE)
+      React.useEffect(() => {
+        setVisibleLimit(FILE_CHUNK_SIZE)
+      }, [repo.path, staged, view])
+      const rows = React.useMemo(() => (view === 'tree'
         ? flattenTree(buildTree(entries))
-        : entries.slice().sort((left, right) => collator.compare(left.path, right.path)).map(file => ({ kind: 'file', depth: 0, file }))
+        : entries.slice().sort((left, right) => collator.compare(left.path, right.path)).map(file => ({ kind: 'file', depth: 0, file }))),
+      [entries, view])
+      if (entries.length === 0) return null
+      const renderedRows = rows.length > visibleLimit ? rows.slice(0, visibleLimit) : rows
+      const remaining = rows.length - renderedRows.length
       const actions = staged
         ? h(IconButton, { key: 'minus', title: t('unstageAll'), onClick: () => { void controller.unstageAll(repo.path) } }, Icons.minus(13))
         : [
@@ -3145,32 +3353,42 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
           h('span', null, title),
           h('span', { className: 'dsc-count' }, String(entries.length)),
           h('span', { className: 'dsc-group-actions' }, actions)),
-        h('div', { key: 'files', className: 'dsc-files' }, rows.map((row, index) => {
-          if (row.kind === 'dir') {
-            return h('div', {
-              key: `dir-${row.label}-${index}`,
-              className: 'dsc-dir-row',
-              style: { paddingLeft: `${6 + row.depth * 12}px` },
-            }, Icons.folder(12), `${row.label}/`)
-          }
-          const active = selection !== null
-            && selection.kind === 'file'
-            && selection.repoPath === repo.path
-            && selection.path === row.file.path
-            && selection.staged === staged
-          return h(FileRow, {
-            key: `file-${row.file.path}`,
-            file: row.file,
-            depth: row.depth,
-            staged,
-            active,
-            repo,
-            controller,
-            t,
-            showDirectory: view === 'list',
-          })
-        })))
-    }
+        h('div', { key: 'files', className: 'dsc-files' },
+          renderedRows.map((row, index) => {
+            if (row.kind === 'dir') {
+              return h('div', {
+                key: `dir-${row.label}-${index}`,
+                className: 'dsc-dir-row',
+                style: { paddingLeft: `${6 + row.depth * 12}px` },
+              }, Icons.folder(12), `${row.label}/`)
+            }
+            const active = activeFilePath === row.file.path && activeFileStaged === staged
+            return h(FileRow, {
+              key: `file-${row.file.path}`,
+              file: row.file,
+              depth: row.depth,
+              staged,
+              active,
+              repo,
+              controller,
+              t,
+              showDirectory: view === 'list',
+            })
+          }),
+          remaining > 0
+            ? h('div', { key: 'more', className: 'dsc-more-rows' },
+              h('button', {
+                type: 'button',
+                className: 'dsc-more-link',
+                onClick: () => setVisibleLimit(limit => limit + FILE_CHUNK_SIZE),
+              }, t('showMoreFiles', { remaining })),
+              h('button', {
+                type: 'button',
+                className: 'dsc-more-link',
+                onClick: () => setVisibleLimit(rows.length),
+              }, t('showAllFiles')))
+            : null))
+    })
 
     /**
      * 提交信息输入框：随内容自动增高（1~5 行），超过 5 行后内部滚动。
@@ -3207,15 +3425,11 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
 
     /**
      * 储藏分组：无储藏时不渲染任何节点，不占空间。
-     * @param {{ repo: object, state: any, controller: object, t: Function }} props 属性。
-     * @returns {object | null} 元素。
      */
-    function StashGroup({ repo, state, controller, t }) {
+    const StashGroup = memo(function StashGroup({ repo, stashOpen, activeStashIndex, busyStashApply, busyStashPop, controller, t }) {
       const stashes = repo.stashes ?? []
       if (stashes.length === 0) return null
-      const open = pick(state.stashExpanded, repo.path, true) !== false
-      const selection = state.selection
-      const busy = key => state.busy[`${repo.path}:${key}`] === true
+      const open = stashOpen !== false
       return h('div', { className: 'dsc-group' },
         h('div', {
           key: 'head',
@@ -3235,7 +3449,7 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
           h('span', null, t('stashGroup')),
           h('span', { className: 'dsc-count' }, String(stashes.length))),
         !open ? null : h('div', { key: 'rows', className: 'dsc-files' }, stashes.map(stash => {
-          const active = selection !== null && selection.kind === 'stash' && selection.repoPath === repo.path && selection.index === stash.index
+          const active = activeStashIndex === stash.index
           return h('div', {
             key: stash.ref,
             className: `dsc-file dsc-stash-row${active ? ' dsc-file-active' : ''}`,
@@ -3249,13 +3463,13 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
               h(IconButton, {
                 key: 'apply',
                 title: t('stashApplyTip'),
-                disabled: busy('stash-apply'),
+                disabled: busyStashApply === true,
                 onClick: () => { void controller.stashApplyOrPop('apply', repo, stash) },
               }, Icons.apply(13)),
               h(IconButton, {
                 key: 'pop',
                 title: t('stashPopTip'),
-                disabled: busy('stash-pop'),
+                disabled: busyStashPop === true,
                 onClick: () => { void controller.stashApplyOrPop('pop', repo, stash) },
               }, Icons.pop(13)),
               h(IconButton, {
@@ -3265,7 +3479,7 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
                 onClick: () => controller.stashDrop(repo, stash),
               }, Icons.drop(13))))
         })))
-    }
+    })
 
     /**
      * 储藏弹窗：备注（可空）+ 是否包含未跟踪文件。
@@ -3302,28 +3516,43 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
     }
 
     /**
-     * 仓库卡片。
-     * @param {{ repo: object, state: any, controller: object, t: Function }} props 属性。
-     * @returns {object} 元素。
+     * 仓库卡片（memo 化，仅接收自身切片 props，避免在某个仓库打字或选行时重绘其他卡片）。
      */
-    function RepositoryCard({ repo, state, controller, t }) {
-      const expanded = pick(state.expanded, repo.path, true)
-      const draft = pick(state.draft, repo.path, '')
-      const menu = state.menu
-      const generating = state.generating[repo.path] === true
-      const busy = key => state.busy[`${repo.path}:${key}`] === true
+    const RepositoryCard = memo(function RepositoryCard({
+      repo,
+      expanded,
+      draft,
+      activeMenu,
+      menuAnchor,
+      generating,
+      hasModel,
+      view,
+      activeFilePath,
+      activeFileStaged,
+      activeStashIndex,
+      isOverview,
+      stashOpen,
+      busyCommit,
+      busySync,
+      busyPull,
+      busyPush,
+      busyRebaseContinue,
+      busyMergeAbort,
+      busyStashApply,
+      busyStashPop,
+      controller,
+      t,
+    }) {
       const staged = repo.staged ?? []
       const changes = repo.changes ?? []
       const dirty = staged.length + changes.length > 0
       const hasAhead = (repo.ahead ?? 0) > 0
       const syncOnly = !dirty && hasAhead
-      const anyBusy = busy('commit') || busy('sync') || busy('pull') || busy('push')
-      const primaryDisabled = (!dirty && !hasAhead) || busy('commit') || (syncOnly && busy('sync'))
+      const anyBusy = busyCommit || busySync || busyPull || busyPush
+      const primaryDisabled = (!dirty && !hasAhead) || busyCommit || (syncOnly && busySync)
       const caretDisabled = anyBusy
-      const isOverview = state.overviewRepo === repo.path
-      const activeFile = state.selection !== null && state.selection.repoPath === repo.path ? state.selection.path : null
-
-      const menuAnchor = state.menuAnchor ?? { x: 16, y: 48 }
+      const activeFile = activeFilePath ?? null
+      const anchor = menuAnchor ?? { x: 16, y: 48 }
       const moreItems = [
         { id: 'stash', label: t('stashChanges'), icon: Icons.apply(15), disabled: !dirty },
         { type: 'separator', id: 'sep-stash' },
@@ -3344,9 +3573,9 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
         if (id === 'push') { void controller.transport(repo.path, 'push'); return }
         if (id === 'branches') void controller.openBranches(repo)
       }
-      const moreMenu = menu !== `${repo.path}:more` ? null : h(PortalMenu, {
+      const moreMenu = activeMenu !== 'more' ? null : h(PortalMenu, {
         items: moreItems,
-        anchorPoint: menuAnchor,
+        anchorPoint: anchor,
         onSelect: onMoreSelect,
         onClose: () => controller.closeMenu(),
       })
@@ -3367,18 +3596,18 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
         if (id === 'amend') { void controller.commit(repo, { amend: true, stageAll: false }); return }
         if (id === 'pull' || id === 'push' || id === 'sync') void controller.transport(repo.path, id)
       }
-      const splitMenu = menu !== `${repo.path}:split` ? null : h(PortalMenu, {
+      const splitMenu = activeMenu !== 'split' ? null : h(PortalMenu, {
         items: splitItems,
-        anchorPoint: menuAnchor,
+        anchorPoint: anchor,
         onSelect: onSplitSelect,
         onClose: () => controller.closeMenu(),
       })
 
       const headActions = h('span', { key: 'actions', className: 'dsc-head-actions', onClick: event => event.stopPropagation() },
         h('span', { key: 'quick', className: 'dsc-head-quick' },
-          h(IconButton, { key: 'pull', title: t('pull'), disabled: busy('pull'), onClick: () => { void controller.transport(repo.path, 'pull') } }, Icons.pull(13)),
-          h(IconButton, { key: 'sync', title: t('sync'), disabled: busy('sync'), onClick: () => { void controller.transport(repo.path, 'sync') } }, Icons.sync(13)),
-          h(IconButton, { key: 'commit', title: t('commitOnly'), disabled: !dirty || busy('commit'), onClick: () => { void controller.commit(repo, { push: false }) } }, Icons.commit(13)),
+          h(IconButton, { key: 'pull', title: t('pull'), disabled: busyPull, onClick: () => { void controller.transport(repo.path, 'pull') } }, Icons.pull(13)),
+          h(IconButton, { key: 'sync', title: t('sync'), disabled: busySync, onClick: () => { void controller.transport(repo.path, 'sync') } }, Icons.sync(13)),
+          h(IconButton, { key: 'commit', title: t('commitOnly'), disabled: !dirty || busyCommit, onClick: () => { void controller.commit(repo, { push: false }) } }, Icons.commit(13)),
           h(IconButton, { key: 'history', title: t('viewHistory'), onClick: () => { void controller.openHistory(repo) } }, Icons.history(13))),
         h('span', { key: 'more' },
           h(IconButton, { title: t('more'), onClick: event => controller.openMenu(`${repo.path}:more`, event, { align: 'right' }) }, Icons.more(13)),
@@ -3435,7 +3664,7 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
           onSubmit: () => { void controller.commit(repo, { push: false }) },
         }))
 
-      const primaryLabel = busy('commit') || (syncOnly && busy('sync'))
+      const primaryLabel = busyCommit || (syncOnly && busySync)
         ? '…'
         : (syncOnly ? t('syncAhead', { count: repo.ahead }) : t('commitAndSync'))
       const splitButton = h('div', { className: 'dsc-split' },
@@ -3467,7 +3696,7 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
         key: 'ai-wide',
         type: 'button',
         className: 'dsc-btn',
-        disabled: generating || state.hasModel !== true,
+        disabled: generating || hasModel !== true,
         title: t('generate'),
         'aria-label': t('generate'),
         onClick: () => { void controller.generateMessage(repo) },
@@ -3477,9 +3706,9 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
         repo.error === undefined ? null : h('div', { key: 'error', className: 'dsc-error' }, `${t('loadFailed')}: ${repo.error}`),
         commitBox,
         h('div', { key: 'row', className: 'dsc-commit-bar' }, splitButton, aiButton),
-        h(ChangeGroup, { key: 'staged', title: t('stagedGroup'), entries: staged, staged: true, view: state.view, selection: state.selection, repo, controller, t }),
-        h(ChangeGroup, { key: 'changes', title: t('changesGroup'), entries: changes, staged: false, view: state.view, selection: state.selection, repo, controller, t }),
-        h(StashGroup, { key: 'stashes', repo, state, controller, t }),
+        h(ChangeGroup, { key: 'staged', title: t('stagedGroup'), entries: staged, staged: true, view, activeFilePath, activeFileStaged, repo, controller, t }),
+        h(ChangeGroup, { key: 'changes', title: t('changesGroup'), entries: changes, staged: false, view, activeFilePath, activeFileStaged, repo, controller, t }),
+        h(StashGroup, { key: 'stashes', repo, stashOpen, activeStashIndex, busyStashApply, busyStashPop, controller, t }),
         dirty ? null : h('div', { key: 'clean', className: 'dsc-note' }, t('clean')))
 
       // 变基冲突提示条：固定在卡片顶部，提供「继续变基 / 中止变基」两个出口。
@@ -3495,7 +3724,7 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
             key: 'continue',
             type: 'button',
             className: 'dsc-btn',
-            disabled: busy('rebase-continue'),
+            disabled: busyRebaseContinue,
             onClick: () => { void controller.rebaseContinue(repo.path) },
           }, t('continueRebase')),
           h('button', {
@@ -3517,30 +3746,79 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
             key: 'abort',
             type: 'button',
             className: 'dsc-btn dsc-btn-danger',
-            disabled: busy('merge-abort'),
+            disabled: busyMergeAbort,
             onClick: () => controller.mergeAbort(repo),
           }, t('abortMerge'))))
 
       return h('section', { className: 'dsc-repo', 'data-active-file': activeFile ?? undefined }, rebaseBar, mergeBar, head, body)
-    }
+    })
+
+    /** Diff 虚拟滚动与超长单行保护阈值。 */
+    const VIRTUAL_DIFF_THRESHOLD = 400
+    const DIFF_ROW_HEIGHT = 20
+    const DIFF_OVERSCAN = 40
+    const MAX_DISPLAY_LINE_CHARS = 2000
 
     /**
      * 渲染 unified diff 的行，文件 / 储藏 / 单次提交三种视图共用。
-     *
-     * `patchable` 为真（工作区或已暂存的文本差异）时，hunk 头部带整块操作按钮，
-     * 变更行的行号槽可点选行（Shift 连选）。
-     * @param {{ rows: object[], patchable?: boolean, selection?: object | null, diff?: object, repo?: object, controller?: object, t?: Function }} props 属性。
-     * @returns {object[] | null} 行元素。
+     * - 超过 400 行自动启用轻量固定行高虚拟滚动（DOM 节点恒定 < 600）；
+     * - `selection.lines` 转 Set 做 O(1) 判定；
+     * - 单行超过 2,000 字符仅截断展示并附字符数徽章，避免压缩文件卡死布局。
      */
-    function DiffRows({ rows, patchable, selection, diff, repo, controller, t }) {
-      if (!Array.isArray(rows) || rows.length === 0) return null
+    const DiffRows = memo(function DiffRows({ rows, patchable, selection, diff, repo, controller, t, scrollRef }) {
+      const list = Array.isArray(rows) ? rows : []
+      const virtualized = list.length > VIRTUAL_DIFF_THRESHOLD
+      const [viewport, setViewport] = React.useState({ scrollTop: 0, viewportHeight: 720 })
+      React.useEffect(() => {
+        if (!virtualized) return undefined
+        const node = scrollRef?.current
+        if (node === null || node === undefined || typeof node.addEventListener !== 'function') return undefined
+        let rafId = null
+        const sync = () => {
+          rafId = null
+          const nextTop = node.scrollTop || 0
+          const nextHeight = node.clientHeight > 0 ? node.clientHeight : 720
+          setViewport(prev => (prev.scrollTop === nextTop && prev.viewportHeight === nextHeight ? prev : { scrollTop: nextTop, viewportHeight: nextHeight }))
+        }
+        const onScroll = () => {
+          if (rafId !== null) return
+          rafId = typeof window.requestAnimationFrame === 'function' ? window.requestAnimationFrame(sync) : (sync(), null)
+        }
+        sync()
+        node.addEventListener('scroll', onScroll, { passive: true })
+        window.addEventListener('resize', onScroll)
+        let observer = null
+        if (typeof ResizeObserver === 'function') {
+          observer = new ResizeObserver(onScroll)
+          observer.observe(node)
+        }
+        return () => {
+          if (rafId !== null && typeof window.cancelAnimationFrame === 'function') window.cancelAnimationFrame(rafId)
+          node.removeEventListener('scroll', onScroll)
+          window.removeEventListener('resize', onScroll)
+          observer?.disconnect?.()
+        }
+      }, [virtualized, scrollRef])
+
+      const selectedSet = React.useMemo(
+        () => (selection !== null && selection !== undefined && Array.isArray(selection.lines) && selection.lines.length > 0
+          ? new Set(selection.lines)
+          : null),
+        [selection],
+      )
+
+      if (list.length === 0) return null
       const canPatch = patchable === true && diff !== undefined && diff !== null && controller !== undefined
-      return rows.map((row, index) => {
+      const start = virtualized ? Math.max(0, Math.floor(viewport.scrollTop / DIFF_ROW_HEIGHT) - DIFF_OVERSCAN) : 0
+      const end = virtualized ? Math.min(list.length, Math.ceil((viewport.scrollTop + viewport.viewportHeight) / DIFF_ROW_HEIGHT) + DIFF_OVERSCAN) : list.length
+      const slice = virtualized ? list.slice(start, end) : list
+      const topHeight = start * DIFF_ROW_HEIGHT
+      const bottomHeight = (list.length - end) * DIFF_ROW_HEIGHT
+
+      const renderRow = (row, index) => {
         if (row.kind === 'hunk') {
           const hunk = { index: row.hunkIndex, header: row.header }
-          const selectedCount = selection !== null && selection !== undefined && selection.hunkIndex === row.hunkIndex
-            ? selection.lines.length
-            : 0
+          const selectedCount = selectedSet !== null && selection.hunkIndex === row.hunkIndex ? selectedSet.size : 0
           const actions = !canPatch ? null : h('span', { key: 'actions', className: 'dsc-hunk-actions' },
             diff.staged === true
               ? h('button', {
@@ -3595,12 +3873,15 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
         }
         const tone = row.kind === 'add' ? 'dsc-add' : (row.kind === 'del' ? 'dsc-del' : '')
         const selectable = canPatch && (row.kind === 'add' || row.kind === 'del')
-        const selected = selectable && selection !== null && selection !== undefined
-          && selection.hunkIndex === row.hunkIndex && selection.lines.includes(row.hunkLineIndex)
+        const selected = selectable && selectedSet !== null && selection.hunkIndex === row.hunkIndex && selectedSet.has(row.hunkLineIndex)
         const toggle = event => {
           if (!selectable) return
           controller.selectLine(row.hunkIndex, row.hunkLineIndex, { shift: event.shiftKey === true })
         }
+        const rawText = row.text === '' ? ' ' : row.text
+        const tooLong = rawText.length > MAX_DISPLAY_LINE_CHARS
+        const displayText = tooLong ? `${rawText.slice(0, MAX_DISPLAY_LINE_CHARS)} …` : rawText
+        const badgeText = tooLong ? (typeof t === 'function' ? t('longLineTruncated', { count: rawText.length }) : `${rawText.length} chars`) : ''
         return h('div', {
           key: index,
           className: `dsc-diff-row ${tone}${selected ? ' dsc-line-selected' : ''}`,
@@ -3616,16 +3897,22 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
             : h('span', { className: 'dsc-line-mark' }),
           h('span', { className: 'dsc-ln' }, row.oldLine === undefined ? '' : String(row.oldLine)),
           h('span', { className: 'dsc-ln' }, row.newLine === undefined ? '' : String(row.newLine)),
-          h('span', { className: 'dsc-code' }, row.text === '' ? ' ' : row.text))
-      })
-    }
+          h('span', { className: 'dsc-code' }, displayText, tooLong ? h('span', { className: 'dsc-long-badge' }, badgeText) : null))
+      }
+
+      if (!virtualized) return list.map(renderRow)
+      return [
+        topHeight > 0 ? h('div', { key: 'vtop', 'aria-hidden': true, className: 'dsc-vspacer', style: { height: `${topHeight}px` } }) : null,
+        ...slice.map((row, offset) => renderRow(row, start + offset)),
+        bottomHeight > 0 ? h('div', { key: 'vbottom', 'aria-hidden': true, className: 'dsc-vspacer', style: { height: `${bottomHeight}px` } }) : null,
+      ]
+    })
 
     /**
      * 右侧 Diff 视图。
-     * @param {{ diff: object, controller: object, t: Function, repo: object | undefined }} props 属性。
-     * @returns {object} 元素。
      */
-    function DiffPane({ diff, controller, t, repo, selection }) {
+    const DiffPane = memo(function DiffPane({ diff, controller, t, repo, selection }) {
+      const scrollRef = React.useRef(null)
       const rows = React.useMemo(() => (diff.loading === true ? [] : parseDiffRows(diff.text ?? '')), [diff.loading, diff.text])
       const isStash = diff.kind === 'stash'
       const canPatch = isStash !== true && diff.patchable === true && repo !== undefined
@@ -3700,7 +3987,7 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
           actions,
           discardButton,
           h(IconButton, { key: 'close', title: t('close'), onClick: () => controller.clearSelection() }, Icons.close(13))),
-        h('div', { key: 'body', className: 'dsc-right-body' },
+        h('div', { key: 'body', ref: scrollRef, className: 'dsc-right-body' },
           diff.loading === true ? h('div', { className: 'dsc-note', style: { padding: '10px' } }, t('loading')) : null,
           diff.error !== null && diff.error !== undefined ? h('div', { className: 'dsc-error', style: { margin: '10px' } }, diff.error) : null,
           h(DiffRows, {
@@ -3712,15 +3999,14 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
             repo,
             controller,
             t,
+            scrollRef,
           })))
-    }
+    })
 
     /**
      * 右侧仓库概览。
-     * @param {{ repo: object, controller: object, t: Function }} props 属性。
-     * @returns {object} 元素。
      */
-    function RepoOverview({ repo, controller, t }) {
+    const RepoOverview = memo(function RepoOverview({ repo, controller, t }) {
       const stagedList = repo.staged ?? []
       const changesList = repo.changes ?? []
       const allEntries = [...stagedList, ...changesList]
@@ -3787,7 +4073,7 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
               className: 'dsc-btn',
               onClick: () => { void controller.openHistory(repo) },
             }, Icons.history(12), t('viewHistory')))))
-    }
+    })
 
     /**
      * 「管理目录」对话框。
@@ -3949,19 +4235,19 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
 
     /**
      * 提交历史视图（常驻右侧主区）。
-     * @param {{ history: object, hideMerges: boolean, controller: object, t: Function }} props 属性。
-     * @returns {object} 元素。
      */
-    function HistoryPanel({ history, hideMerges, controller, t }) {
+    const HistoryPanel = memo(function HistoryPanel({ history, hideMerges, controller, t }) {
       const [search, setSearch] = React.useState('')
+      const commitDiffScrollRef = React.useRef(null)
       const diffRows = React.useMemo(
         () => (history.diff === null || history.diff.loading === true ? [] : parseDiffRows(history.diff.text ?? '')),
         [history.diff === null ? null : history.diff.text, history.diff === null ? null : history.diff.loading],
       )
       const needle = search.trim().toLowerCase()
-      const commits = needle === ''
+      const commits = React.useMemo(() => (needle === ''
         ? history.commits
-        : history.commits.filter(commit => `${commit.subject} ${commit.author} ${commit.hash} ${commit.short}`.toLowerCase().includes(needle))
+        : history.commits.filter(commit => `${commit.subject} ${commit.author} ${commit.hash} ${commit.short}`.toLowerCase().includes(needle))),
+      [history.commits, needle])
       const selected = history.selectedHash === null
         ? null
         : history.commits.find(commit => commit.hash === history.selectedHash) ?? null
@@ -4072,11 +4358,11 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
                       h('span', { className: 'dsc-pill', style: { color: 'var(--dsc-ok)' } }, `+${history.diff.added ?? 0}`),
                       h('span', { className: 'dsc-pill', style: { color: 'var(--dsc-danger)' } }, `-${history.diff.removed ?? 0}`),
                       history.diff.truncated === true ? h('span', { className: 'dsc-pill' }, t('truncated')) : null),
-                    h('div', { key: 'body', className: 'dsc-commit-diff-body' },
+                    h('div', { key: 'body', ref: commitDiffScrollRef, className: 'dsc-commit-diff-body' },
                       history.diff.loading === true ? h('div', { className: 'dsc-note', style: { padding: '10px' } }, t('loading')) : null,
                       history.diff.error !== null && history.diff.error !== undefined ? h('div', { className: 'dsc-error', style: { margin: '10px' } }, history.diff.error) : null,
-                      h(DiffRows, { rows: diffRows }))))))))
-    }
+                      h(DiffRows, { rows: diffRows, t, scrollRef: commitDiffScrollRef }))))))))
+    })
 
     /** 官方图标：直接取 primitives 里的同一套图标组件。 */
     const MENU_ICONS = {
@@ -4407,8 +4693,17 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
       const state = useSnapshot(controller.store)
       const runtime = controller.runtime
       const t = runtime.t
+      const leftRef = React.useRef(null)
+      const resizeCleanupRef = React.useRef(null)
       useLocaleTick(runtime)
-      React.useEffect(() => { void controller.boot() }, [controller])
+      React.useEffect(() => {
+        void controller.boot()
+        controller.setPanelActive(true)
+        return () => {
+          controller.setPanelActive(false)
+          if (typeof resizeCleanupRef.current === 'function') resizeCleanupRef.current()
+        }
+      }, [controller])
       React.useEffect(() => {
         if (state.menu === null) return undefined
         if (PRIMITIVES !== null && typeof PRIMITIVES.Menu === 'function') return undefined
@@ -4427,37 +4722,53 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
       React.useEffect(() => {
         const onKey = event => {
           if (event.key !== 'Escape') return
-          if (state.confirm !== null) controller.closeConfirm()
-          else if (state.contextMenu !== null) controller.closeContextMenu()
-          else if (state.stashDialog !== null) controller.closeStashDialog()
-          else if (state.ignoreDialog !== null) controller.closeIgnoreDialog()
-          else if (state.settingsDialog === true) controller.closeSettings()
-          else if (state.branches !== null) controller.closeBranches()
-          else if (state.directoryDialog === true) controller.closeDirectoryDialog()
-          else if (state.menu !== null) controller.closeMenu()
-          else if (state.diffSelection !== null) controller.clearLineSelection()
-          else if (state.selection !== null) controller.clearSelection()
+          const current = controller.store.getState()
+          if (current.confirm !== null) controller.closeConfirm()
+          else if (current.contextMenu !== null) controller.closeContextMenu()
+          else if (current.stashDialog !== null) controller.closeStashDialog()
+          else if (current.ignoreDialog !== null) controller.closeIgnoreDialog()
+          else if (current.settingsDialog === true) controller.closeSettings()
+          else if (current.branches !== null) controller.closeBranches()
+          else if (current.directoryDialog === true) controller.closeDirectoryDialog()
+          else if (current.menu !== null) controller.closeMenu()
+          else if (current.diffSelection !== null) controller.clearLineSelection()
+          else if (current.selection !== null) controller.clearSelection()
         }
         window.addEventListener('keydown', onKey)
         return () => window.removeEventListener('keydown', onKey)
-      }, [state.confirm, state.contextMenu, state.stashDialog, state.ignoreDialog, state.settingsDialog, state.branches, state.directoryDialog, state.menu, state.diffSelection, state.selection, controller])
+      }, [controller])
 
       /**
-       * 拖动分隔条调整左栏宽度。
+       * 拖动分隔条调整左栏宽度：拖动期间直改 DOM 宽度（0 次 React 重渲染），松手或取消时落盘并同步 store。
        * @param {object} event 指针事件。
        */
       const startResize = event => {
         event.preventDefault()
+        if (typeof resizeCleanupRef.current === 'function') resizeCleanupRef.current()
         const startX = event.clientX
         const startWidth = controller.store.getState().leftWidth
-        const move = e => controller.setLeftWidth(startWidth + (e.clientX - startX))
-        const up = () => {
+        let latestWidth = startWidth
+        const move = e => {
+          latestWidth = Math.min(LEFT_MAX, Math.max(LEFT_MIN, Math.round(startWidth + (e.clientX - startX))))
+          const aside = leftRef.current
+          if (aside !== null && typeof aside.style === 'object') {
+            aside.style.width = `${latestWidth}px`
+          }
+        }
+        const finish = () => {
           window.removeEventListener('pointermove', move)
-          window.removeEventListener('pointerup', up)
+          window.removeEventListener('pointerup', finish)
+          window.removeEventListener('pointercancel', finish)
+          window.removeEventListener('blur', finish)
+          resizeCleanupRef.current = null
+          controller.setLeftWidth(latestWidth)
           controller.persistLeftWidth()
         }
+        resizeCleanupRef.current = finish
         window.addEventListener('pointermove', move)
-        window.addEventListener('pointerup', up)
+        window.addEventListener('pointerup', finish)
+        window.addEventListener('pointercancel', finish)
+        window.addEventListener('blur', finish)
       }
 
       const repos = state.repositories
@@ -4560,13 +4871,16 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
         state.loading ? h('span', { key: 'loading', style: { marginLeft: 'auto' } }, t('scanning')) : null,
         state.error === null ? null : h('span', { key: 'error', style: { color: 'var(--dsc-danger)', marginLeft: 'auto' } }, state.error))
 
-      // 排序：有改动 → 待推送/有储藏 → 干净；同级按仓库名；「仅看有改动」再过滤一层。
-      const visibleRepos = filterRepositories(sortRepositories(repos), state.onlyChanged)
+      // 排序：有改动 → 待推送/有储藏 → 干净；同级按仓库名；「仅看有改动」再过滤一层（memo 化）。
+      const visibleRepos = React.useMemo(
+        () => filterRepositories(sortRepositories(repos), state.onlyChanged),
+        [repos, state.onlyChanged],
+      )
       const stashRepo = state.stashDialog === null
         ? undefined
         : repos.find(repo => repo.path === state.stashDialog.repoPath)
 
-      const left = h('aside', { key: 'left', className: 'dsc-left', style: { width: `${state.leftWidth}px` } },
+      const left = h('aside', { key: 'left', ref: leftRef, className: 'dsc-left', style: { width: `${state.leftWidth}px` } },
         h('div', { className: 'dsc-left-scroll' },
           h('div', { className: 'dsc-left-head' },
             h('span', null, t('repositoriesHeading')),
@@ -4584,7 +4898,37 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
             ? h('div', { className: 'dsc-empty', style: { height: 'auto', paddingTop: '28px' } },
               h('div', { className: 'dsc-empty-title' }, repos.length === 0 ? t('emptyTitle') : t('noChangedRepos')),
               h('div', null, repos.length === 0 ? t('emptyHint') : t('onlyChangedTip')))
-            : visibleRepos.map(repo => h(RepositoryCard, { key: repo.path, repo, state, controller, t }))),
+            : visibleRepos.map(repo => {
+              const p = repo.path
+              const activeMenu = state.menu === `${p}:more` ? 'more' : (state.menu === `${p}:split` ? 'split' : null)
+              const isSelectedRepo = selection !== null && selection.repoPath === p
+              return h(RepositoryCard, {
+                key: p,
+                repo,
+                expanded: pick(state.expanded, p, true),
+                draft: pick(state.draft, p, ''),
+                activeMenu,
+                menuAnchor: activeMenu !== null ? state.menuAnchor : null,
+                generating: state.generating[p] === true,
+                hasModel: state.hasModel === true,
+                view: state.view,
+                activeFilePath: isSelectedRepo && selection.kind === 'file' ? selection.path : null,
+                activeFileStaged: isSelectedRepo && selection.kind === 'file' && selection.staged === true,
+                activeStashIndex: isSelectedRepo && selection.kind === 'stash' ? selection.index : -1,
+                isOverview: state.overviewRepo === p,
+                stashOpen: pick(state.stashExpanded, p, true) !== false,
+                busyCommit: state.busy[`${p}:commit`] === true,
+                busySync: state.busy[`${p}:sync`] === true,
+                busyPull: state.busy[`${p}:pull`] === true,
+                busyPush: state.busy[`${p}:push`] === true,
+                busyRebaseContinue: state.busy[`${p}:rebase-continue`] === true,
+                busyMergeAbort: state.busy[`${p}:merge-abort`] === true,
+                busyStashApply: state.busy[`${p}:stash-apply`] === true,
+                busyStashPop: state.busy[`${p}:stash-pop`] === true,
+                controller,
+                t,
+              })
+            })),
         summary)
 
       const rightContent = state.history !== null
@@ -4611,7 +4955,7 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
         h('main', { key: 'right', className: 'dsc-right' }, rightContent))
 
       return h('div', { className: 'dsc-root' },
-        h('style', { key: 'style' }, STYLES),
+        h(StyleTag, { key: 'style' }),
         toolbar,
         body,
         state.directoryDialog ? h(DirectoryDialog, { key: 'dirs', state, controller, t }) : null,
@@ -4645,7 +4989,7 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
     function PanelBadge() {
       const runtime = panelRuntime
       const store = runtime === null ? EMPTY_STORE : runtime.controller.store
-      const total = useSnapshot(store).total
+      const total = useStoreSelector(store, state => state.total)
       React.useEffect(() => { if (runtime !== null) void runtime.controller.boot() }, [runtime])
       if (!(total > 0)) return null
       return h('span', {

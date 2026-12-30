@@ -1,6 +1,6 @@
 {
   "name": "@lumiacgn/dsh-source-control",
-  "version": "1.4.4",
+  "version": "1.4.5",
   "description": "Git source control for DeepSeek Harness: a sidebar entry with a change badge and a two-column panel that scans every DSH workspace, stages and commits changes, previews colored diffs, manages stashes, branches, commit history and undo, with rebase sync and AI commit messages.",
   "type": "module",
   "author": "LumiACGN",

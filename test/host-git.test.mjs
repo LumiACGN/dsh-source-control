@@ -19,7 +19,7 @@ process.env.DSH_PROFILE_DIR = path.join(root, 'profile')
 
 const { createGitRunner } = await import('../src/host/git.js')
 const { splitDiff } = await import('../src/host/patch.js')
-const { parseNumstat } = await import('../src/host/numstat.js')
+const { parseNumstat, countUntrackedFile } = await import('../src/host/numstat.js')
 const { ignorePattern } = await import('../src/host/external.js')
 const { discoverRepositories, readRepositoryStatus } = await import('../src/host/repos.js')
 const { createDirectoryRegistry } = await import('../src/host/directories.js')
@@ -94,7 +94,9 @@ const recordingGit = {
   invoke: (cwd, args, options) => { recordedCommands.push(args); return gitRunner.invoke(cwd, args, options) },
   run: (cwd, args, options) => { recordedCommands.push(args); return gitRunner.run(cwd, args, options) },
   safe: (cwd, args, options) => { recordedCommands.push(args); return gitRunner.safe(cwd, args, options) },
+  streamHead: (cwd, args, options) => { recordedCommands.push(args); return gitRunner.streamHead(cwd, args, options) },
   applyInput: (cwd, args, input, options) => { recordedCommands.push(args); return gitRunner.applyInput(cwd, args, input, options) },
+  dispose: () => gitRunner.dispose(),
 }
 const directories = createDirectoryRegistry(ctx, { extraDirectories: [] })
 const scope = createRepositoryScope(ctx, directories)
@@ -996,6 +998,59 @@ assert.match(undoUnavailable.message, /只有一条初始提交/)
     '单仓库 repoStatus 对干净仓库仅应拉起 1 次 git status',
   )
   await assert.rejects(() => operations.repoStatus({ repo: os.tmpdir() }), /不在任何已登记的工作区内/)
+
+  // PERF v1.4.5: streamHead 流式截断超大 Diff（不吃满内存再截断）
+  const bigRepo = path.join(workspaceA, 'big-diff-perf')
+  await initRepository(bigRepo)
+  await fsp.writeFile(path.join(bigRepo, 'big.txt'), `${'line-abcdef0123456789\n'.repeat(200)}`, 'utf8')
+  await git(bigRepo, ['add', 'big.txt'])
+  await git(bigRepo, ['commit', '-q', '-m', 'add big'])
+  await fsp.writeFile(path.join(bigRepo, 'big.txt'), `${'CHANGED-line-0123456789\n'.repeat(200)}`, 'utf8')
+  const headResult = await gitRunner.streamHead(bigRepo, ['diff', '--no-color', '--no-ext-diff', '--', 'big.txt'], { maxChars: 1000 })
+  assert.equal(headResult.ok, true)
+  assert.equal(headResult.truncated, true, 'streamHead 超限应返回 truncated: true')
+  assert.equal(headResult.stdout.length, 1000, 'streamHead 输出应精确截断在 maxChars')
+
+  // PERF v1.4.5: countUntrackedFile 分块字节统计（空文件 / UTF-8 有无尾换行 / 二进制提前退出）
+  const countDir = path.join(root, 'count-samples')
+  await fsp.mkdir(countDir, { recursive: true })
+  const emptyPath = path.join(countDir, 'empty.txt')
+  const lfPath = path.join(countDir, 'with-lf.txt')
+  const noLfPath = path.join(countDir, 'no-lf.txt')
+  const binPath = path.join(countDir, 'sample.bin')
+  await fsp.writeFile(emptyPath, '', 'utf8')
+  await fsp.writeFile(lfPath, '第一行\n第二行\n第三行\n', 'utf8')
+  await fsp.writeFile(noLfPath, '第一行\n第二行\n第三行', 'utf8')
+  await fsp.writeFile(binPath, Buffer.from([0x41, 0x0a, 0x00, 0x42, 0x0a]))
+  assert.deepEqual(await countUntrackedFile(emptyPath), { additions: 0, deletions: 0, binary: false })
+  assert.deepEqual(await countUntrackedFile(lfPath), { additions: 3, deletions: 0, binary: false })
+  assert.deepEqual(await countUntrackedFile(noLfPath), { additions: 3, deletions: 0, binary: false })
+  assert.deepEqual(await countUntrackedFile(binPath), { additions: 0, deletions: 0, binary: true })
+
+  // PERF v1.4.5: summaryOnly 后台轮询跳过 numstat 与 stash list，但保留准确 total
+  recordedCommands.length = 0
+  const summaryView = await operations.status({ scope: 'all', summaryOnly: true })
+  assert.ok(summaryView.total > 0, 'summaryOnly 应保留准确改动总数')
+  assert.equal(
+    recordedCommands.some(args => args[0] === 'diff' && args.includes('--numstat')),
+    false,
+    'summaryOnly 不应拉起 git diff --numstat',
+  )
+  assert.equal(
+    recordedCommands.some(args => args[0] === 'stash' && args[1] === 'list'),
+    false,
+    'summaryOnly 不应拉起 git stash list',
+  )
+
+  // PERF v1.4.5: history 不应附带拉起 git status
+  recordedCommands.length = 0
+  const histFast = await operations.history({ repo: historyWork, limit: 10, includeMerges: true })
+  assert.ok(histFast.commits.length > 0)
+  assert.equal(
+    recordedCommands.some(args => args[0] === 'status'),
+    false,
+    'operations.history 不应触发 git status',
+  )
 }
 
 console.log('host-git.test.mjs 通过')

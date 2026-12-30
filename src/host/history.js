@@ -35,11 +35,12 @@ function assertCommitHash(value) {
  * @param {ReturnType<import('./git.js').createGitRunner>} git 执行器。
  * @param {string} repository 仓库真实路径。
  * @param {string} current 当前分支名（游离时为 HEAD）。
+ * @param {{ signal?: AbortSignal }} [options] 选项。
  * @returns {Promise<{ local: object[], remote: object[], detached: boolean }>} 分支列表。
  */
-export async function readBranches(git, repository, current) {
+export async function readBranches(git, repository, current, options = {}) {
   const format = ['%(refname)', '%(refname:short)', '%(committerdate:unix)', '%(objectname:short)'].join(FIELD)
-  const result = await git.safe(repository, ['for-each-ref', `--format=${format}`, 'refs/heads', 'refs/remotes'])
+  const result = await git.safe(repository, ['for-each-ref', `--format=${format}`, 'refs/heads', 'refs/remotes'], options.signal !== undefined ? { signal: options.signal } : undefined)
   if (!result.ok) throw new GitError(result.summary === '' ? '读取分支失败' : `读取分支失败：${result.summary}`, { code: 'branches-failed' })
   const local = []
   const remote = []
@@ -118,7 +119,7 @@ function parseHistory(stdout) {
  * 读取提交历史。
  * @param {ReturnType<import('./git.js').createGitRunner>} git 执行器。
  * @param {string} repository 仓库真实路径。
- * @param {{ limit?: number, skip?: number, includeMerges?: boolean }} options 分页与过滤。
+ * @param {{ limit?: number, skip?: number, includeMerges?: boolean, query?: string, signal?: AbortSignal }} options 分页与过滤。
  * @returns {Promise<{ commits: object[], hasMore: boolean }>} 一页提交。
  */
 export async function readHistory(git, repository, options = {}) {
@@ -129,7 +130,7 @@ export async function readHistory(git, repository, options = {}) {
   const args = ['log', `--max-count=${limit + 1}`, `--skip=${skip}`, `--pretty=format:${format}`]
   if (options.includeMerges !== true) args.push('--no-merges')
   if (query !== '') args.push('--regexp-ignore-case', '--fixed-strings', `--grep=${query}`)
-  const result = await git.safe(repository, args)
+  const result = await git.safe(repository, args, options.signal !== undefined ? { signal: options.signal } : undefined)
   if (!result.ok) {
     // 空仓库（还没有任何提交）不算错误。
     if (/does not have any commits|unknown revision|bad revision/i.test(result.stderr ?? '')) return { commits: [], hasMore: false }
@@ -166,7 +167,7 @@ function parseNameStatus(stdout) {
  * 读取一次提交涉及的文件清单。
  * @param {ReturnType<import('./git.js').createGitRunner>} git 执行器。
  * @param {string} repository 仓库真实路径。
- * @param {{ commit: string, isMerge?: boolean }} input 请求参数。
+ * @param {{ commit: string, isMerge?: boolean, signal?: AbortSignal }} input 请求参数。
  * @returns {Promise<{ files: object[], hash: string }>} 文件清单。
  */
 export async function readCommitFiles(git, repository, input) {
@@ -174,16 +175,16 @@ export async function readCommitFiles(git, repository, input) {
   const args = ['show', '--name-status', '--pretty=format:']
   if (input.isMerge === true) args.push('-m', '--first-parent')
   args.push(commit, '--')
-  const result = await git.safe(repository, args)
+  const result = await git.safe(repository, args, input.signal !== undefined ? { signal: input.signal } : undefined)
   if (!result.ok) throw new GitError(result.summary === '' ? '读取提交文件失败' : `读取提交文件失败：${result.summary}`, { code: 'commit-files-failed' })
   return { hash: commit, files: parseNameStatus(result.stdout) }
 }
 
 /**
- * 读取一次提交中某个文件的补丁（只读展示）。
+ * 读取一次提交中某个文件的补丁（只读展示，流式截断防止大文件撑爆内存）。
  * @param {ReturnType<import('./git.js').createGitRunner>} git 执行器。
  * @param {string} repository 仓库真实路径。
- * @param {{ commit: string, path: string, isMerge?: boolean }} input 请求参数。
+ * @param {{ commit: string, path: string, isMerge?: boolean, signal?: AbortSignal }} input 请求参数。
  * @returns {Promise<object>} 补丁内容。
  */
 export async function readCommitFileDiff(git, repository, input) {
@@ -192,10 +193,12 @@ export async function readCommitFileDiff(git, repository, input) {
   const args = ['show', '--pretty=format:', '--no-color', '--no-ext-diff']
   if (input.isMerge === true) args.push('-m', '--first-parent')
   args.push(commit, '--', input.path)
-  const result = await git.safe(repository, args)
+  const result = typeof git.streamHead === 'function'
+    ? await git.streamHead(repository, args, { maxChars: DIFF_MAX_CHARS, signal: input.signal })
+    : await git.safe(repository, args, input.signal !== undefined ? { signal: input.signal } : undefined)
   if (!result.ok) throw new GitError(result.summary === '' ? '读取提交差异失败' : `读取提交差异失败：${result.summary}`, { code: 'commit-diff-failed' })
   let text = result.stdout
-  const truncated = text.length > DIFF_MAX_CHARS
+  const truncated = result.truncated === true || text.length > DIFF_MAX_CHARS
   if (truncated) text = `${text.slice(0, DIFF_MAX_CHARS)}\n\n… 差异过长，已截断显示`
   const counts = countDiffLines(text)
   return { text, added: counts.added, removed: counts.removed, truncated, commit, path: input.path }

@@ -6,6 +6,7 @@
  */
 
 import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
 import { Readable } from 'node:stream'
 
 import { createApiHandler } from '../src/host/api.js'
@@ -140,6 +141,38 @@ const validHeaders = {
   assert.equal(res.status, 200)
   assert.equal(res.json.ok, true)
   assert.deepEqual(res.json.value, { pong: true, input: { hello: 'world' } })
+}
+
+// 8. 客户端提前断开连接（close 先于 writableEnded）→ 透传 AbortSignal 并跳过写回
+{
+  let receivedSignal = null
+  let endCalled = false
+  let releaseOp = null
+  const opGate = new Promise(resolve => { releaseOp = resolve })
+  const abortHandler = createApiHandler({
+    apiPath: '/dsh-source-control/api',
+    operations: {
+      slow: async (_input, context) => {
+        receivedSignal = context?.signal ?? null
+        await opGate
+        return { late: true }
+      },
+    },
+  })
+  const res = new EventEmitter()
+  res.writableEnded = false
+  res.destroyed = false
+  res.writeHead = () => {}
+  res.end = () => { endCalled = true; res.writableEnded = true }
+  const handlePromise = abortHandler(makeReq({ url: '/dsh-source-control/api/slow', headers: validHeaders }), res)
+  await new Promise(resolve => setTimeout(resolve, 10))
+  assert.ok(receivedSignal !== null, '应向 operation 透传 AbortSignal')
+  assert.equal(receivedSignal.aborted, false)
+  res.emit('close')
+  assert.equal(receivedSignal.aborted, true, '连接提前关闭应立即触发 abort')
+  releaseOp()
+  await handlePromise
+  assert.equal(endCalled, false, '请求已取消时不应继续写回响应')
 }
 
 console.log('api-security.test.mjs 通过')

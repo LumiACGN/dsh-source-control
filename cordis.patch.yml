@@ -17,4 +17,4 @@
         # 拉取策略默认值：rebase（线性历史）/ merge；面板顶部可切换并持久化覆盖
         pullStrategy: rebase
         # 同时执行的 git 子进程上限
-        maxConcurrency: 4
+        maxConcurrency: 6

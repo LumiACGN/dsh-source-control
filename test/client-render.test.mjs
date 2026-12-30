@@ -279,6 +279,7 @@ const fakeReact = {
     constructor(props) { this.props = props; this.state = {} }
     render() { return this.props.children ?? null }
   },
+  memo(fn) { return fn },
   createElement(type, props, ...children) { return node(type, props, children) },
   Fragment: Symbol.for('fragment'),
   useState(initial) { return [typeof initial === 'function' ? initial() : initial, () => {}] },
@@ -1103,8 +1104,9 @@ assert.equal(onDots.length, 1, '绿点只应出现在选中项')
 controller.closeSettings()
 
 // 打开方式来自宿主转发的 DSH 官方 desktopFiles 应用列表（含图标）
+// 前面已右键过 .md 命中 LRU 缓存，这里用尚未缓存的 .txt 验证首次拉取与菜单渲染
 callLog.length = 0
-controller.openContextMenu(alphaRepoV4(), { path: 'README.md', status: 'M' }, { x: 20, y: 20 })
+controller.openContextMenu(alphaRepoV4(), { path: 'NOTES.txt', status: 'M' }, { x: 20, y: 20 })
 await new Promise(resolve => setTimeout(resolve, 0))
 tree = main.Component({ ...face })
 text = textOf(tree)
@@ -1361,6 +1363,78 @@ routes.diff = originalDiffRoute
   routes.discard = origDiscardRoute
   routes.status = origStatusRoute
   routes.repoStatus = origRepoStatusRoute
+}
+
+// PERF v1.4.5: 文件列表分片展开 + Diff 虚拟滚动与超长单行徽章 + fileApplications LRU 缓存 + 面板显隐切换
+{
+  const alphaV5 = () => controller.store.getState().repositories.find(repo => repo.name === 'alpha')
+  const origChanges = alphaV5().changes
+  const origDiffRoute = routes.diff
+
+  // 1. ChangeGroup > 150 行渐进分片展开
+  const manyFiles = Array.from({ length: 185 }, (_, index) => ({
+    path: `bulk-${String(index).padStart(3, '0')}.txt`,
+    status: 'M',
+    staged: false,
+    additions: 1,
+    deletions: 0,
+  }))
+  controller.store.setState(prev => ({
+    repositories: prev.repositories.map(repo => (repo.name === 'alpha'
+      ? { ...repo, changes: manyFiles, total: repo.staged.length + manyFiles.length }
+      : repo)),
+  }))
+  let treeV5 = main.Component({ ...face })
+  const bulkText = textOf(treeV5)
+  assert.ok(bulkText.includes('显示更多'), '超过 150 文件应渲染「显示更多」按钮')
+  assert.ok(bulkText.includes('全部显示'), '超过 150 文件应渲染「全部显示」按钮')
+  const renderedBulkRows = collect(cardOf(treeV5, 'alpha'), 'className').filter(cls => cls.split(' ').includes('dsc-file'))
+  assert.ok(renderedBulkRows.length <= 160, `初始分片应限制 DOM 文件行数（实际 ${renderedBulkRows.length}）`)
+  controller.store.setState(prev => ({
+    repositories: prev.repositories.map(repo => (repo.name === 'alpha'
+      ? { ...repo, changes: origChanges, total: repo.staged.length + origChanges.length }
+      : repo)),
+  }))
+
+  // 2. DiffRows > 400 行虚拟滚动 + > 2000 字符超长单行徽章
+  const hugeLines = Array.from({ length: 500 }, (_, i) => (i === 0 ? `+${'x'.repeat(2500)}` : `+line-${i}`))
+  routes.diff = {
+    path: 'big.js',
+    staged: false,
+    binary: false,
+    truncated: false,
+    patchable: true,
+    text: `diff --git a/big.js b/big.js\n@@ -0,0 +1,500 @@\n${hugeLines.join('\n')}\n`,
+    added: 500,
+    removed: 0,
+  }
+  await controller.openDiff(alphaV5(), 'big.js', false)
+  await new Promise(resolve => setTimeout(resolve, 15))
+  treeV5 = main.Component({ ...face })
+  const diffClasses = collect(treeV5, 'className')
+  const spacerCount = diffClasses.filter(cls => cls.includes('dsc-vspacer')).length
+  const renderedDiffRows = diffClasses.filter(cls => cls.split(' ').includes('dsc-diff-row')).length
+  assert.ok(spacerCount >= 1, '超过 400 行 Diff 应渲染虚拟滚动占位节点 .dsc-vspacer')
+  assert.ok(renderedDiffRows < 200, `虚拟滚动应大幅限制实际渲染行数（实际 ${renderedDiffRows}）`)
+  assert.ok(diffClasses.some(cls => cls.includes('dsc-long-badge')), '超过 2000 字符的单行应渲染截断徽章 .dsc-long-badge')
+  routes.diff = origDiffRoute
+
+  // 3. fileApplications 按扩展名 LRU 缓存（同扩展名二次右键不再发起请求）
+  calls.length = 0
+  controller.openContextMenu(alphaV5(), { path: 'first.ts', status: 'M' }, { x: 20, y: 20 }, false)
+  await new Promise(resolve => setTimeout(resolve, 20))
+  const firstAppCalls = calls.filter(entry => entry.action === 'fileApplications').length
+  assert.equal(firstAppCalls, 1, '首次右键 .ts 应请求一次 fileApplications')
+  controller.closeContextMenu()
+  controller.openContextMenu(alphaV5(), { path: 'second.ts', status: 'M' }, { x: 30, y: 30 }, false)
+  await new Promise(resolve => setTimeout(resolve, 20))
+  const totalAppCalls = calls.filter(entry => entry.action === 'fileApplications').length
+  assert.equal(totalAppCalls, 1, '同扩展名 .ts 二次右键应命中 LRU 缓存而不重复请求')
+  controller.closeContextMenu()
+
+  // 4. 面板显隐切换不得抛错
+  controller.setPanelActive(false)
+  controller.setPanelActive(true)
 }
 
 controller.dispose()
