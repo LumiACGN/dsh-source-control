@@ -621,6 +621,12 @@ assert.ok(styleText.includes('--dsc-diff-del:var(--dsw-alias-file-diff-deleted-m
 assert.ok(styleText.includes('.dsc-head-quick{display:none'), '仓库标题栏次要图标应悬停显现')
 assert.ok(styleText.includes('.dsc-group-head{position:sticky;top:0'), '分组标题应吸顶')
 assert.ok(styleText.includes('.dsc-left-foot{'), '扫描摘要应沉入左栏底部')
+assert.ok(styleText.includes('.dsc-menu-surface{'), '兜底菜单应使用统一浮层样式')
+assert.ok(styleText.includes('.dsc-select-btn{'), '工作区筛选应改为 PortalMenu 按钮')
+assert.equal(styleText.includes('.dsc-menu{'), false, '不应残留易被裁切的旧内联下拉 .dsc-menu')
+assert.equal(styleText.includes('.dsc-menu.dsc-menu-right{'), false, '不应残留旧内联下拉 .dsc-menu-right')
+assert.equal(styleText.includes('.dsc-select{'), false, '不应残留原生 .dsc-select 样式')
+assert.equal(styleText.includes('.dsc-context-menu{'), false, '不应残留旧 .dsc-context-menu 样式')
 for (const legacy of ['#101216', '#1a1d22', '#20242a', '#e8ebef', 'dsc-bg:#15171a']) {
   assert.equal(styleText.includes(legacy), false, `不应残留写死颜色 ${legacy}`)
 }
@@ -653,11 +659,29 @@ assert.ok(text.includes('@@ -1 +1,2 @@'), '应渲染 hunk 头')
 assert.ok(collect(tree, 'className').some(name => name.includes('dsc-add')), '应有新增行样式')
 assert.ok(text.includes('暂存') && text.includes('丢弃更改'), 'Diff 顶部应可直接暂存/丢弃')
 
-// 分裂下拉、丢弃确认、分支对话框
+// 分裂下拉、更多操作下拉、丢弃确认、分支对话框：全部走官方 PortalMenu
+menuLog.length = 0
 controller.openMenu(`${state.repositories.find(repo => repo.name === 'alpha').path}:split`)
 tree = main.Component({ ...face })
 text = textOf(tree)
-for (const label of ['仅提交', '提交并推送', '提交（修正 Amend）']) assert.ok(text.includes(label), `下拉缺少「${label}」`)
+assert.ok(menuLog.length >= 1, 'split 菜单应使用官方 PRIMITIVES.Menu')
+const splitMenuProps = menuLog.at(-1)
+assert.equal(splitMenuProps?.portal, true, 'split 菜单应 portal 到 body')
+assert.equal(splitMenuProps?.contextual, true, 'split 菜单应为 contextual 模式')
+const splitLabels = splitMenuProps.items.map(item => item.label).filter(label => typeof label === 'string')
+for (const label of ['仅提交', '提交并推送', '提交（修正 Amend）']) assert.ok(splitLabels.includes(label), `下拉缺少「${label}」`)
+controller.closeMenu()
+
+menuLog.length = 0
+controller.openMenu(`${state.repositories.find(repo => repo.name === 'alpha').path}:more`)
+tree = main.Component({ ...face })
+text = textOf(tree)
+assert.ok(menuLog.length >= 1, 'more 菜单应使用官方 PRIMITIVES.Menu')
+const moreMenuProps = menuLog.at(-1)
+assert.equal(moreMenuProps?.portal, true, 'more 菜单应 portal 到 body 防止被卡片裁切')
+assert.equal(moreMenuProps?.contextual, true, 'more 菜单应为 contextual 模式')
+const moreLabels = moreMenuProps.items.map(item => item.label).filter(label => typeof label === 'string')
+for (const label of ['储藏更改（Stash）', '查看提交历史', '撤销上次提交', '切换分支']) assert.ok(moreLabels.includes(label), `more 菜单缺少「${label}」`)
 controller.closeMenu()
 
 controller.discard(state.repositories.find(repo => repo.name === 'alpha'), [])
@@ -698,13 +722,31 @@ controller.closeDirectoryDialog()
 
 // ── 拉取策略、变基冲突提示条、提交→同步顺序 ──────────────────────────────
 
-// 顶部策略切换：默认 Rebase，菜单里两个选项都在
+// 顶部策略切换与工作区筛选：均走官方 PortalMenu
 assert.ok(textOf(tree).includes('Rebase'), '顶部应显示当前拉取策略')
+menuLog.length = 0
 controller.openMenu('strategy')
 tree = main.Component({ ...face })
 text = textOf(tree)
-assert.ok(text.includes('Rebase（推荐，线性历史）'), '策略菜单应有 Rebase 选项')
-assert.ok(text.includes('Merge（保留合并提交）'), '策略菜单应有 Merge 选项')
+assert.ok(menuLog.length >= 1, 'strategy 菜单应使用官方 PRIMITIVES.Menu')
+const strategyMenuProps = menuLog.at(-1)
+assert.equal(strategyMenuProps?.portal, true, 'strategy 菜单应 portal 到 body')
+assert.equal(strategyMenuProps?.contextual, true, 'strategy 菜单应为 contextual 模式')
+const strategyLabels = strategyMenuProps.items.map(item => item.label).filter(label => typeof label === 'string')
+assert.ok(strategyLabels.includes('Rebase（推荐，线性历史）'), '策略菜单应有 Rebase 选项')
+assert.ok(strategyLabels.includes('Merge（保留合并提交）'), '策略菜单应有 Merge 选项')
+controller.closeMenu()
+
+menuLog.length = 0
+controller.openMenu('scope')
+tree = main.Component({ ...face })
+text = textOf(tree)
+assert.ok(menuLog.length >= 1, 'scope 菜单应使用官方 PRIMITIVES.Menu')
+const scopeMenuProps = menuLog.at(-1)
+assert.equal(scopeMenuProps?.portal, true, 'scope 菜单应 portal 到 body')
+assert.equal(scopeMenuProps?.contextual, true, 'scope 菜单应为 contextual 模式')
+const scopeLabels = scopeMenuProps.items.map(item => item.label).filter(label => typeof label === 'string')
+assert.ok(scopeLabels.includes('全部工作区') && scopeLabels.some(label => label.includes('alpha-ws')), 'scope 菜单应列出全部工作区与具体工作区')
 controller.closeMenu()
 
 // 变基冲突：卡片顶部出现提示条 + 两个出口按钮
@@ -1006,14 +1048,18 @@ await controller.openInEditor(alphaRepoV4(), 'README.md')
 assert.ok(callLog.includes('revealFile'), '应调用定位接口')
 assert.ok(callLog.includes('openFileInEditor'), '应调用外部编辑器接口')
 
-// 加入 .gitignore：确认框带已跟踪提示与两种规则
+// 加入 .gitignore：确认框带柔和警告条与选项卡片
 controller.openIgnoreDialog(alphaRepoV4(), { path: 'README.md', status: 'M' })
 tree = main.Component({ ...face })
 text = textOf(tree)
+const ignoreClasses = collect(tree, 'className')
 assert.ok(text.includes('加入 .gitignore'))
-assert.ok(text.includes('忽略此文件（README.md）'))
-assert.ok(text.includes('忽略该扩展名（*.md）'))
+assert.ok(text.includes('忽略此文件') && text.includes('README.md'))
+assert.ok(text.includes('忽略该扩展名') && text.includes('*.md'))
 assert.ok(text.includes('仅对未跟踪文件生效'), '已跟踪文件应提示 .gitignore 不生效')
+assert.ok(ignoreClasses.includes('dsc-option-card'), '忽略规则应渲染为选项卡片')
+assert.ok(ignoreClasses.some(name => name.includes('dsc-callout-warn')), '已跟踪提示应使用柔和警告条')
+assert.equal(ignoreClasses.includes('dsc-error'), false, '不应再使用刺眼的红色错误框')
 calls.length = 0
 await controller.confirmIgnore('extension')
 assert.deepEqual(
@@ -1023,12 +1069,15 @@ assert.deepEqual(
 )
 controller.closeContextMenu()
 
-// 外部工具设置：编辑器偏好可切换
+// 外部工具设置：编辑器偏好可切换，带检测徽章与说明卡片
 controller.openSettings()
 tree = main.Component({ ...face })
 text = textOf(tree)
+const settingsClasses = collect(tree, 'className')
 assert.ok(text.includes('外部工具') && text.includes('编辑器偏好'), '应有外部工具设置')
 assert.ok(text.includes('自动（优先 Cursor / VS Code）'), '应有自动选项')
+assert.ok(settingsClasses.includes('dsc-badge-ok') || settingsClasses.includes('dsc-badge-muted'), 'Cursor / VS Code 行应展示检测状态徽章')
+assert.ok(settingsClasses.some(name => name.includes('dsc-callout-info')), '底部说明应收入信息提示卡片')
 calls.length = 0
 await controller.setEditor('vscode')
 assert.deepEqual(calls.find(entry => entry.action === 'setEditor')?.payload, { editor: 'vscode' })

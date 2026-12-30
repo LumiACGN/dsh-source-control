@@ -167,7 +167,11 @@ window.__ModuleLoader__.load({
         editorPreference: 'Editor preference',
         editorsDetected: 'Detected: {list}',
         editorsNone: 'Cursor / VS Code not found; the system default app is used',
+        editorDetectedBadge: 'Detected',
+        editorNotDetectedBadge: 'Not found',
         ignoreTitle: 'Add to .gitignore',
+        ignoreFileTitle: 'Ignore this file',
+        ignoreExtensionTitle: 'Ignore this extension',
         ignoreFile: 'Ignore this file ({path})',
         ignoreExtension: 'Ignore this extension ({pattern})',
         ignoreTrackedWarning: '.gitignore only affects untracked files; a tracked file must be removed from the index first (git rm --cached).',
@@ -372,7 +376,11 @@ window.__ModuleLoader__.load({
         editorPreference: '编辑器偏好',
         editorsDetected: '已检测：{list}',
         editorsNone: '未检测到 Cursor / VS Code，将使用系统默认程序',
+        editorDetectedBadge: '已检测',
+        editorNotDetectedBadge: '未检测到',
         ignoreTitle: '加入 .gitignore',
+        ignoreFileTitle: '忽略此文件',
+        ignoreExtensionTitle: '忽略该扩展名',
         ignoreFile: '忽略此文件（{path}）',
         ignoreExtension: '忽略该扩展名（{pattern}）',
         ignoreTrackedWarning: '.gitignore 仅对未跟踪文件生效，已跟踪文件需先移除跟踪（如 git rm --cached）。',
@@ -714,6 +722,12 @@ window.__ModuleLoader__.load({
         h('path', { key: 'b', d: 'M3.2 2.2v3.1h3.1' }),
       ]),
       close: size => svgIcon(size, [h('path', { key: 'a', d: 'M3.5 3.5l9 9M12.5 3.5l-9 9' })]),
+      check: size => svgIcon(size, [h('path', { key: 'p', d: 'M3.2 8.4l3 3 6.6-6.8' })]),
+      ignore: size => svgIcon(size, [
+        h('path', { key: 'a', d: 'M2 8s2.4-4 6-4 6 4 6 4-2.4 4-6 4-6-4-6-4z' }),
+        h('circle', { key: 'b', cx: 8, cy: 8, r: 1.6 }),
+        h('path', { key: 'c', d: 'M2.5 2.5l11 11' }),
+      ]),
       folder: size => svgIcon(size, [
         h('path', { key: 'a', d: 'M1.8 4.2h4l1.4 1.6h7v6.4H1.8z' }),
       ]),
@@ -861,6 +875,7 @@ window.__ModuleLoader__.load({
         busy: {},
         generating: {},
         menu: null,
+        menuAnchor: null,
         selection: null,
         diff: null,
         diffSelection: null,
@@ -1270,15 +1285,31 @@ window.__ModuleLoader__.load({
       }
 
       /**
+       * 打开或切换下拉菜单，并计算弹出锚点坐标。
        * @param {string} key 菜单键。
+       * @param {object} [event] 触发点击事件。
+       * @param {{ align?: 'left' | 'right' }} [options] 对齐选项。
        */
-      function openMenu(key) {
-        store.setState(state => ({ menu: state.menu === key ? null : key }))
+      function openMenu(key, event, options) {
+        if (store.getState().menu === key) {
+          store.setState({ menu: null, menuAnchor: null })
+          return
+        }
+        let anchorPoint = { x: 16, y: 48 }
+        const rect = event?.currentTarget?.getBoundingClientRect?.()
+        if (rect !== undefined && rect !== null) {
+          anchorPoint = options?.align === 'right'
+            ? { x: Math.max(8, Math.round(rect.right - 204)), y: Math.round(rect.bottom + 6) }
+            : { x: Math.max(8, Math.round(rect.left)), y: Math.round(rect.bottom + 6) }
+        }
+        store.setState({ menu: key, menuAnchor: anchorPoint })
       }
 
       /** 关闭菜单。 */
       function closeMenu() {
-        if (store.getState().menu !== null) store.setState({ menu: null })
+        if (store.getState().menu !== null || store.getState().menuAnchor !== null) {
+          store.setState({ menu: null, menuAnchor: null })
+        }
       }
 
       /**
@@ -2582,19 +2613,24 @@ window.__ModuleLoader__.load({
 .dsc-total{min-width:18px;height:18px;padding:0 6px;border-radius:9px;background:var(--dsc-accent);color:var(--dsc-on-primary);font-size:10px;font-weight:600;line-height:18px;text-align:center;font-variant-numeric:tabular-nums}
 .dsc-total.dsc-total-zero{background:var(--dsc-surface-2);color:var(--dsc-faint);border:1px solid var(--dsc-border-strong);line-height:16px}
 .dsc-spacer{flex:1}
-.dsc-select{height:26px;max-width:240px;padding:0 8px;border:1px solid var(--dsc-border-strong);border-radius:6px;background:var(--dsc-surface-2);color:var(--dsc-text);font:inherit;font-size:11.5px}
-.dsc-select:focus-visible{outline:2px solid var(--dsc-accent);outline-offset:1px}
+.dsc-select-btn{display:inline-flex;align-items:center;gap:6px;height:26px;max-width:240px;padding:0 9px;border:1px solid var(--dsc-border-strong);border-radius:7px;background:var(--dsc-surface-2);color:var(--dsc-text);font:inherit;font-size:11.5px;cursor:pointer;white-space:nowrap}
+.dsc-select-btn:hover{background:var(--dsc-hover)}
+.dsc-select-btn:focus-visible{outline:2px solid var(--dsc-accent);outline-offset:1px}
+.dsc-select-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dsc-left-foot{flex:none;display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:6px 10px;border-top:1px solid var(--dsc-border);background:var(--dsc-surface);color:var(--dsc-faint);font-size:10.5px}
 .dsc-dot{width:3px;height:3px;border-radius:50%;background:currentColor}
-.dsc-iconbtn{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:0;border-radius:5px;background:transparent;color:var(--dsc-dim);cursor:pointer}
+.dsc-iconbtn{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--dsc-dim);cursor:pointer}
 .dsc-topbar .dsc-iconbtn{width:26px;height:26px}
 .dsc-iconbtn:hover:not(:disabled){background:var(--dsc-hover);color:var(--dsc-text)}
 .dsc-iconbtn:disabled{opacity:.4;cursor:default}
 .dsc-iconbtn.dsc-on{background:var(--dsc-hover);color:var(--dsc-accent)}
 .dsc-iconbtn.dsc-danger:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-danger,rgba(207,34,46,.12));color:var(--dsc-danger)}
-.dsc-btn{height:26px;padding:0 10px;border:1px solid var(--dsc-border-strong);border-radius:6px;background:var(--dsc-surface-2);color:var(--dsc-text);font:inherit;font-size:11.5px;cursor:pointer;display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.dsc-btn{height:26px;padding:0 10px;border:1px solid var(--dsc-border-strong);border-radius:7px;background:var(--dsc-surface-2);color:var(--dsc-text);font:inherit;font-size:11.5px;cursor:pointer;display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
 .dsc-btn:hover:not(:disabled){background:var(--dsc-hover)}
 .dsc-btn:disabled{opacity:.5;cursor:default}
+.dsc-btn-lg{height:32px;padding:0 14px;border-radius:8px;font-size:12.5px;font-weight:500}
+.dsc-btn-primary{border-color:transparent;background:var(--dsw-alias-button-primary-fill,var(--dsc-accent));color:var(--dsc-on-primary)}
+.dsc-btn-primary:hover:not(:disabled){background:var(--dsw-alias-button-primary-hover,var(--dsc-accent))}
 .dsc-btn.dsc-btn-danger{border-color:var(--dsc-danger);color:var(--dsc-danger)}
 .dsc-btn.dsc-btn-danger:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-danger,rgba(207,34,46,.12))}
 .dsc-main{flex:1;min-height:0;display:flex;align-items:stretch}
@@ -2605,8 +2641,8 @@ window.__ModuleLoader__.load({
 .dsc-resizer{flex:none;width:5px;cursor:col-resize;background:transparent;transition:background .1s}
 .dsc-resizer:hover,.dsc-resizer:active{background:var(--dsc-border-strong)}
 .dsc-right{flex:1;min-width:0;display:flex;flex-direction:column;min-height:0;background:var(--dsc-bg)}
-.dsc-repo{border:1px solid var(--dsc-border);border-radius:var(--dsc-radius);background:var(--dsc-bg);margin-top:6px;overflow:hidden}
-.dsc-repo-head{display:flex;align-items:center;gap:6px;padding:5px 7px;cursor:pointer}
+.dsc-repo{border:1px solid var(--dsc-border);border-radius:10px;background:var(--dsc-bg);margin-top:8px;overflow:hidden}
+.dsc-repo-head{display:flex;align-items:center;gap:6px;padding:6px 8px;cursor:pointer}
 .dsc-repo-head:hover{background:var(--dsc-hover)}
 .dsc-repo-head.dsc-repo-active{background:var(--dsc-active)}
 .dsc-rebase-bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:6px 8px;border-bottom:1px solid var(--dsw-alias-state-warn-primary,var(--dsc-warn));background:var(--dsw-alias-state-warn-tertiary,rgba(154,103,0,.12));color:var(--dsw-alias-state-warn-label,var(--dsc-warn));font-size:11px}
@@ -2649,33 +2685,34 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
 .dsc-repo-head:hover .dsc-head-quick,.dsc-repo-head:focus-within .dsc-head-quick{display:inline-flex}
 .dsc-body{border-top:1px solid var(--dsc-border);padding:7px 7px 9px;background:var(--dsc-surface)}
 .dsc-commit-box{position:relative}
-.dsc-textarea{width:100%;box-sizing:border-box;min-height:52px;max-height:106px;resize:none;overflow-y:hidden;background:var(--dsw-specific-input-major,var(--dsc-surface-2));border:1px solid var(--dsc-border-strong);border-radius:6px;color:var(--dsc-text);font-family:inherit;font-size:12px;line-height:18px;padding:7px 8px;outline:none}
+.dsc-textarea{width:100%;box-sizing:border-box;min-height:52px;max-height:106px;resize:none;overflow-y:hidden;background:var(--dsw-specific-input-major,var(--dsc-surface-2));border:1px solid var(--dsc-border-strong);border-radius:8px;color:var(--dsc-text);font-family:inherit;font-size:12px;line-height:18px;padding:7px 8px;outline:none}
 .dsc-textarea::placeholder{color:var(--dsc-faint)}
 .dsc-textarea:focus{border-color:var(--dsc-accent);box-shadow:0 0 0 2px var(--dsw-alias-bg-multi-select,rgba(59,130,246,.16))}
 .dsc-commit-bar{display:flex;align-items:stretch;gap:6px;margin-top:6px}
 .dsc-split{display:flex;flex:1;min-width:0;position:relative}
-.dsc-primary{flex:1;min-width:0;display:inline-flex;align-items:center;justify-content:center;height:26px;border:0;border-radius:6px 0 0 6px;background:var(--dsw-alias-button-primary-fill,var(--dsc-accent));color:var(--dsc-on-primary);font:inherit;font-size:11.5px;font-weight:600;cursor:pointer;padding:0 10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dsc-primary{flex:1;min-width:0;display:inline-flex;align-items:center;justify-content:center;height:28px;border:0;border-radius:7px 0 0 7px;background:var(--dsw-alias-button-primary-fill,var(--dsc-accent));color:var(--dsc-on-primary);font:inherit;font-size:11.5px;font-weight:600;cursor:pointer;padding:0 10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dsc-primary:hover:not(:disabled){background:var(--dsw-alias-button-primary-hover,var(--dsc-accent))}
 .dsc-primary:disabled{background:var(--dsc-surface-3);color:var(--dsc-faint);border:1px solid var(--dsc-border-strong);border-right:0;cursor:default}
-.dsc-caret{width:24px;height:26px;border:0;border-left:1px solid var(--dsc-border-strong);border-radius:0 6px 6px 0;background:var(--dsw-alias-button-primary-fill,var(--dsc-accent));color:var(--dsc-on-primary);cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
+.dsc-caret{width:26px;height:28px;border:0;border-left:1px solid var(--dsc-border-strong);border-radius:0 7px 7px 0;background:var(--dsw-alias-button-primary-fill,var(--dsc-accent));color:var(--dsc-on-primary);cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
 .dsc-caret:hover:not(:disabled){background:var(--dsw-alias-button-primary-hover,var(--dsc-accent))}
 .dsc-caret:disabled{background:var(--dsc-surface-3);color:var(--dsc-faint);border:1px solid var(--dsc-border-strong);cursor:default}
 .dsc-caret.dsc-caret-secondary{background:var(--dsc-surface-2);color:var(--dsc-dim);border:1px solid var(--dsc-border-strong)}
 .dsc-caret.dsc-caret-secondary:hover:not(:disabled){background:var(--dsc-hover);color:var(--dsc-text)}
-.dsc-menu{position:absolute;z-index:20;top:calc(100% + 4px);left:0;min-width:186px;padding:4px;border:1px solid var(--dsc-border-strong);border-radius:7px;background:var(--dsc-surface);box-shadow:0 10px 28px rgba(0,0,0,.18)}
-.dsc-menu.dsc-menu-right{left:auto;right:0}
-.dsc-menu-item{display:flex;align-items:center;gap:7px;width:100%;padding:5px 8px;border:0;border-radius:5px;background:transparent;color:var(--dsc-text);font:inherit;font-size:11.5px;text-align:left;cursor:pointer}
-.dsc-menu-item:hover{background:var(--dsc-hover)}
+.dsc-menu-item{display:flex;align-items:center;gap:10px;width:100%;height:32px;padding:0 10px;border:0;border-radius:8px;background:transparent;color:var(--dsc-text);font:inherit;font-size:13px;text-align:left;cursor:pointer;white-space:nowrap}
+.dsc-menu-item:hover:not(:disabled){background:var(--dsc-hover)}
+.dsc-menu-item:disabled{opacity:.45;cursor:default}
+.dsc-menu-item-icon{flex:none;display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;color:var(--dsc-dim)}
 .dsc-menu-danger{color:var(--dsw-alias-state-error-primary,var(--dsc-danger))}
-.dsc-menu-danger:hover{background:var(--dsw-alias-interactive-bg-hover-danger,var(--dsc-hover))}
-.dsc-menu-sep{height:1px;margin:4px 2px;background:var(--dsc-border)}
+.dsc-menu-danger .dsc-menu-item-icon{color:currentColor}
+.dsc-menu-danger:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-danger,var(--dsc-hover))}
+.dsc-menu-sep{height:1px;margin:5px 6px;background:var(--dsc-border)}
 .dsc-group{margin-top:6px}
 .dsc-group-head{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:6px;height:24px;padding:0 4px;background:var(--dsc-surface);color:var(--dsc-dim);font-size:11px;font-weight:600}
 .dsc-count{min-width:16px;height:15px;padding:0 4px;border-radius:8px;background:var(--dsc-surface-3);color:var(--dsc-dim);font-size:9.5px;line-height:15px;text-align:center;font-variant-numeric:tabular-nums}
 .dsc-group-actions{display:none;align-items:center;gap:1px;margin-left:auto}
 .dsc-group:hover .dsc-group-actions{display:flex}
 .dsc-files{margin-top:1px}
-.dsc-file{display:flex;align-items:center;gap:6px;height:22px;padding:0 3px;border-radius:4px;cursor:pointer;width:100%;box-sizing:border-box;border:0;background:transparent;color:var(--dsc-text);font:inherit;text-align:left}
+.dsc-file{display:flex;align-items:center;gap:6px;height:25px;padding:0 5px;border-radius:6px;cursor:pointer;width:100%;box-sizing:border-box;border:0;background:transparent;color:var(--dsc-text);font:inherit;text-align:left}
 .dsc-file:hover{background:var(--dsc-hover)}
 .dsc-file.dsc-file-active{background:var(--dsc-active)}
 .dsc-file-name{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -2704,9 +2741,9 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
 .dsc-mini{height:18px;padding:0 6px;border:1px solid var(--dsc-border-strong);border-radius:4px;background:var(--dsc-surface);color:var(--dsc-dim);font:inherit;font-size:10px;cursor:pointer;white-space:nowrap}
 .dsc-mini:hover{background:var(--dsc-hover);color:var(--dsc-text)}
 .dsc-mini-danger{color:var(--dsc-danger);border-color:var(--dsc-danger)}
-.dsc-context-menu{position:fixed;z-index:70;min-width:216px;max-height:calc(100vh - 16px);overflow:auto;padding:4px;border:1px solid var(--dsc-border-strong);border-radius:8px;background:var(--dsc-surface);box-shadow:0 12px 32px rgba(0,0,0,.28)}
-.dsc-menu-sub{padding:2px 0 2px 14px;border-left:1px solid var(--dsc-border);margin:2px 4px 4px 10px}
-.dsc-menu-sub-item{display:flex;align-items:center;gap:7px;width:100%;padding:4px 8px;border:0;border-radius:5px;background:transparent;color:var(--dsc-text);font:inherit;font-size:11.5px;text-align:left;cursor:pointer}
+.dsc-menu-surface{position:fixed;z-index:70;min-width:210px;max-height:calc(100vh - 16px);overflow:auto;padding:6px;border:1px solid var(--dsc-border);border-radius:14px;background:var(--dsw-specific-menu,var(--dsw-menu-surface-fill,var(--dsc-surface)));box-shadow:0 10px 32px rgba(0,0,0,.16)}
+.dsc-menu-sub{padding:2px 0 2px 12px;border-left:1px solid var(--dsc-border);margin:2px 6px 4px 12px}
+.dsc-menu-sub-item{display:flex;align-items:center;gap:10px;width:100%;height:30px;padding:0 10px;border:0;border-radius:8px;background:transparent;color:var(--dsc-text);font:inherit;font-size:12.5px;text-align:left;cursor:pointer}
 .dsc-menu-sub-item:hover{background:var(--dsc-hover)}
 .dsc-list{max-height:240px;overflow:auto;margin:6px 0}
 .dsc-stash-head{cursor:pointer}
@@ -2720,7 +2757,7 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
 .dsc-switch[data-on='true']{background:var(--dsc-accent)}
 .dsc-switch::after{content:'';position:absolute;top:1.5px;left:1.5px;width:9px;height:9px;border-radius:50%;background:var(--dsc-surface);transition:transform .12s}
 .dsc-switch[data-on='true']::after{transform:translateX(10px)}
-.dsc-dir-row{display:flex;align-items:center;gap:5px;height:22px;padding:0 4px;color:var(--dsc-dim);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dsc-dir-row{display:flex;align-items:center;gap:5px;height:24px;padding:0 4px;color:var(--dsc-dim);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dsc-empty{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;height:100%;padding:24px;text-align:center;color:var(--dsc-dim)}
 .dsc-empty-title{font-size:13px;font-weight:600;color:var(--dsc-text)}
 .dsc-note{color:var(--dsc-faint);font-size:11px;padding:2px 4px}
@@ -2745,34 +2782,48 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
 .dsc-kv{display:grid;grid-template-columns:88px 1fr;gap:6px 12px;font-size:12px}
 .dsc-kv-key{color:var(--dsc-faint)}
 .dsc-kv-value{color:var(--dsc-text);word-break:break-word;font-family:var(--dsc-mono);font-size:11.5px}
-.dsc-mask{position:absolute;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;background:var(--dsw-alias-bg-mask-1,rgba(0,0,0,.32))}
-.dsc-modal{width:min(520px,92%);max-height:82%;display:flex;flex-direction:column;border:1px solid var(--dsc-border-strong);border-radius:10px;background:var(--dsc-surface);box-shadow:0 18px 48px rgba(0,0,0,.28);padding:14px}
-.dsc-modal-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px}
-.dsc-modal-title{font-size:13px;font-weight:600;margin-bottom:6px}
-.dsc-modal-head .dsc-modal-title{margin-bottom:0}
-.dsc-modal-text{color:var(--dsc-dim);font-size:11.5px;margin-bottom:12px}
-.dsc-modal-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:10px}
-.dsc-dir-list{flex:1;min-height:80px;max-height:300px;overflow:auto;border:1px solid var(--dsc-border);border-radius:6px;background:var(--dsc-surface-2)}
-.dsc-dir-row2{display:flex;align-items:center;gap:8px;padding:5px 8px;font-size:11.5px;border-bottom:1px solid var(--dsc-border)}
+.dsc-mask{position:absolute;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;background:var(--dsw-alias-bg-mask-1,rgba(0,0,0,.32));backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px)}
+.dsc-modal{width:min(460px,92%);max-height:84%;display:flex;flex-direction:column;border:1px solid var(--dsc-border);border-radius:16px;background:var(--dsw-specific-menu,var(--dsw-alias-bg-overlay,var(--dsc-surface)));box-shadow:0 20px 56px rgba(0,0,0,.22);padding:20px}
+.dsc-modal.dsc-modal-wide{width:min(540px,92%)}
+.dsc-modal-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px}
+.dsc-modal-title{font-size:15px;font-weight:600;letter-spacing:-.01em;margin:0}
+.dsc-modal-text{color:var(--dsc-dim);font-size:12.5px;line-height:1.6;margin-bottom:14px;white-space:pre-wrap}
+.dsc-modal-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:16px;padding-top:12px;border-top:1px solid var(--dsc-border)}
+.dsc-callout{display:flex;align-items:flex-start;gap:8px;padding:10px 12px;margin:10px 0 0;border-radius:10px;font-size:12px;line-height:1.55}
+.dsc-callout-icon{flex:none;display:inline-flex;margin-top:2px}
+.dsc-callout-warn{background:var(--dsw-alias-state-warn-tertiary,rgba(154,103,0,.1));border:1px solid var(--dsc-border);color:var(--dsw-alias-state-warn-label,var(--dsc-warn))}
+.dsc-callout-info{background:var(--dsc-surface-2);border:1px solid var(--dsc-border);color:var(--dsc-dim)}
+.dsc-option-list{display:flex;flex-direction:column;gap:8px;margin-top:12px}
+.dsc-option-card{display:flex;align-items:center;gap:10px;width:100%;padding:11px 13px;border:1px solid var(--dsc-border);border-radius:10px;background:var(--dsc-surface-2);color:var(--dsc-text);font:inherit;text-align:left;cursor:pointer;transition:background .12s,border-color .12s}
+.dsc-option-card:hover{background:var(--dsc-hover);border-color:var(--dsc-border-strong)}
+.dsc-option-body{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.dsc-option-title{font-size:13px;font-weight:500;color:var(--dsc-text)}
+.dsc-option-code{font-family:var(--dsc-mono);font-size:11.5px;color:var(--dsc-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dsc-dir-list{flex:1;min-height:80px;max-height:300px;overflow:auto;border:1px solid var(--dsc-border);border-radius:10px;background:var(--dsc-surface-2)}
+.dsc-dir-row2{display:flex;align-items:center;gap:8px;padding:7px 10px;font-size:11.5px;border-bottom:1px solid var(--dsc-border)}
 .dsc-dir-row2:last-child{border-bottom:0}
 .dsc-dir-path{flex:1;min-width:0;font-family:var(--dsc-mono);font-size:10.5px;color:var(--dsc-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dsc-input{width:100%;box-sizing:border-box;height:26px;padding:0 8px;border:1px solid var(--dsc-border-strong);border-radius:6px;background:var(--dsc-surface-2);color:var(--dsc-text);font-family:var(--dsc-mono);font-size:11px;outline:none}
 .dsc-input:focus{border-color:var(--dsc-accent)}
-.dsc-add-row{display:flex;gap:6px;margin-top:10px}
+.dsc-modal .dsc-input{height:34px;padding:0 11px;border-radius:9px;font-size:12.5px}
+.dsc-add-row{display:flex;gap:8px;margin-top:12px}
 .dsc-branch-list{flex:1;min-height:80px;max-height:320px;overflow:auto;margin-bottom:8px}
-.dsc-branch-item{display:flex;align-items:center;gap:7px;width:100%;padding:5px 8px;border:0;border-radius:5px;background:transparent;color:var(--dsc-text);font:inherit;font-size:11.5px;text-align:left;cursor:pointer;font-family:var(--dsc-mono)}
+.dsc-branch-item{display:flex;align-items:center;gap:7px;width:100%;padding:7px 10px;border:0;border-radius:8px;background:transparent;color:var(--dsc-text);font:inherit;font-size:12px;text-align:left;cursor:pointer;font-family:var(--dsc-mono)}
 .dsc-branch-item:hover{background:var(--dsc-hover)}
 .dsc-branch-item.dsc-current{color:var(--dsc-ok);cursor:default}
 .dsc-toasts{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);z-index:60;display:flex;flex-direction:column;gap:6px;align-items:center;pointer-events:none}
 .dsc-toast{max-width:520px;padding:6px 12px;border-radius:8px;font-size:11.5px;color:var(--dsw-alias-toast-label,light-dark(#1f2328,#eef1f4));background:var(--dsw-alias-toast-bg,light-dark(#ffffff,#24292f));border:1px solid var(--dsc-border-strong);box-shadow:0 8px 24px rgba(0,0,0,.2);white-space:pre-wrap;word-break:break-word}
 .dsc-toast.dsc-toast-success{background:light-dark(#eef8f0,#16301f);color:light-dark(#0f5c25,#b7f7c1);border-color:light-dark(#9ad3a9,#2f6b3a)}
 .dsc-toast.dsc-toast-error{background:light-dark(#fdecec,#4a1d1f);color:light-dark(#8f1d1d,#ffd7d5);border-color:light-dark(#f0a8a4,#a33a3a)}
-.dsc-radio{display:flex;align-items:center;gap:8px;width:100%;padding:6px 8px;border:1px solid transparent;border-radius:6px;background:transparent;color:var(--dsc-text);font:inherit;font-size:11.5px;text-align:left;cursor:pointer}
-.dsc-radio:hover{background:var(--dsc-hover)}
+.dsc-radio{display:flex;align-items:center;gap:10px;width:100%;padding:10px 12px;border:1px solid var(--dsc-border);border-radius:10px;background:var(--dsc-surface-2);color:var(--dsc-text);font:inherit;font-size:12.5px;text-align:left;cursor:pointer;transition:background .12s,border-color .12s}
+.dsc-radio+.dsc-radio{margin-top:6px}
+.dsc-radio:hover{background:var(--dsc-hover);border-color:var(--dsc-border-strong)}
 .dsc-radio.dsc-radio-active{background:var(--dsc-active);border-color:var(--dsc-accent)}
-.dsc-radio-dot{flex:none;width:11px;height:11px;border-radius:50%;border:1.5px solid var(--dsc-border-strong)}
-.dsc-radio-dot[data-on='true']{border-color:var(--dsc-accent);background:var(--dsc-accent);box-shadow:inset 0 0 0 2px var(--dsc-surface)}
+.dsc-radio-dot{flex:none;width:14px;height:14px;border-radius:50%;border:1.5px solid var(--dsc-border-strong)}
+.dsc-radio-dot[data-on='true']{border-color:var(--dsc-accent);background:var(--dsc-accent);box-shadow:inset 0 0 0 3px var(--dsc-surface)}
 .dsc-radio-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dsc-badge-ok{flex:none;font-size:10.5px;font-weight:500;padding:1px 7px;border-radius:999px;background:var(--dsw-alias-state-success-tertiary,rgba(26,127,55,.12));color:var(--dsc-ok)}
+.dsc-badge-muted{flex:none;font-size:10.5px;font-weight:500;padding:1px 7px;border-radius:999px;background:var(--dsc-surface-3);color:var(--dsc-faint)}
 `
 
     // ---------------------------------------------------------------- 组件
@@ -3007,7 +3058,9 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
       const submit = () => { void controller.createStash(repo, { message, includeUntracked }) }
       return h('div', { className: 'dsc-mask', onClick: () => controller.closeStashDialog() },
         h('div', { className: 'dsc-modal', role: 'dialog', 'aria-modal': true, onClick: event => event.stopPropagation() },
-          h('div', { className: 'dsc-modal-title' }, `${t('stashTitle')} · ${repo.name}`),
+          h('div', { className: 'dsc-modal-head' },
+            h('div', { className: 'dsc-modal-title' }, `${t('stashTitle')} · ${repo.name}`),
+            h(IconButton, { title: t('close'), onClick: () => controller.closeStashDialog() }, Icons.close(14))),
           h('input', {
             className: 'dsc-input',
             value: message,
@@ -3024,8 +3077,8 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
             }),
             t('stashIncludeUntracked')),
           h('div', { className: 'dsc-modal-actions' },
-            h('button', { type: 'button', className: 'dsc-btn', onClick: () => controller.closeStashDialog() }, t('cancel')),
-            h('button', { type: 'button', className: 'dsc-btn', onClick: submit }, t('stashCreate')))))
+            h('button', { type: 'button', className: 'dsc-btn dsc-btn-lg', onClick: () => controller.closeStashDialog() }, t('cancel')),
+            h('button', { type: 'button', className: 'dsc-btn dsc-btn-lg dsc-btn-primary', onClick: submit }, t('stashCreate')))))
     }
 
     /**
@@ -3050,34 +3103,56 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
       const isOverview = state.overviewRepo === repo.path
       const activeFile = state.selection !== null && state.selection.repoPath === repo.path ? state.selection.path : null
 
-      /** 下拉菜单项。 */
-      const menuItem = (key, label, onClick, icon, disabled) => h('button', {
-        key,
-        type: 'button',
-        className: 'dsc-menu-item',
-        disabled: disabled === true,
-        onClick: () => { onClick() },
-      }, icon === undefined ? null : icon, label)
+      const menuAnchor = state.menuAnchor ?? { x: 16, y: 48 }
+      const moreItems = [
+        { id: 'stash', label: t('stashChanges'), icon: Icons.apply(15), disabled: !dirty },
+        { type: 'separator', id: 'sep-stash' },
+        { id: 'history', label: t('viewHistory'), icon: Icons.history(15) },
+        { id: 'undo', label: t('undoCommit'), icon: Icons.undo(15) },
+        { type: 'separator', id: 'sep-undo' },
+        { id: 'fetch', label: t('fetch'), icon: Icons.refresh(15) },
+        { id: 'push', label: t('push'), icon: Icons.push(15) },
+        { type: 'separator', id: 'sep-branch' },
+        { id: 'branches', label: t('switchBranch'), icon: Icons.branch(15) },
+      ]
+      const onMoreSelect = id => {
+        controller.closeMenu()
+        if (id === 'stash') { if (dirty) controller.openStashDialog(repo); return }
+        if (id === 'history') { void controller.openHistory(repo); return }
+        if (id === 'undo') { controller.undoCommit(repo); return }
+        if (id === 'fetch') { void controller.transport(repo.path, 'fetch'); return }
+        if (id === 'push') { void controller.transport(repo.path, 'push'); return }
+        if (id === 'branches') void controller.openBranches(repo)
+      }
+      const moreMenu = menu !== `${repo.path}:more` ? null : h(PortalMenu, {
+        items: moreItems,
+        anchorPoint: menuAnchor,
+        onSelect: onMoreSelect,
+        onClose: () => controller.closeMenu(),
+      })
 
-      const moreMenu = menu !== `${repo.path}:more` ? null : h('div', { className: 'dsc-menu dsc-menu-right' },
-        menuItem('stash', t('stashChanges'), () => controller.openStashDialog(repo), Icons.apply(12), !dirty),
-        h('div', { key: 'sep-stash', className: 'dsc-menu-sep' }),
-        menuItem('history', t('viewHistory'), () => { void controller.openHistory(repo) }, Icons.history(12)),
-        menuItem('undo', t('undoCommit'), () => controller.undoCommit(repo), Icons.undo(12)),
-        h('div', { key: 'sep-undo', className: 'dsc-menu-sep' }),
-        menuItem('fetch', t('fetch'), () => { void controller.transport(repo.path, 'fetch') }, Icons.refresh(12)),
-        menuItem('push', t('push'), () => { void controller.transport(repo.path, 'push') }, Icons.push(12)),
-        h('div', { key: 'sep', className: 'dsc-menu-sep' }),
-        menuItem('branches', t('switchBranch'), () => { void controller.openBranches(repo) }, Icons.branch(12)))
-
-      const splitMenu = menu !== `${repo.path}:split` ? null : h('div', { className: 'dsc-menu' },
-        menuItem('commit', t('commitOnly'), () => { void controller.commit(repo, {}) }),
-        menuItem('commit-push', t('commitAndPush'), () => { void controller.commit(repo, { push: true }) }),
-        menuItem('amend', t('commitAmend'), () => { void controller.commit(repo, { amend: true, stageAll: false }) }),
-        h('div', { key: 'sep', className: 'dsc-menu-sep' }),
-        menuItem('pull', t('pull'), () => { void controller.transport(repo.path, 'pull') }),
-        menuItem('push', t('push'), () => { void controller.transport(repo.path, 'push') }),
-        menuItem('sync', t('sync'), () => { void controller.transport(repo.path, 'sync') }))
+      const splitItems = [
+        { id: 'commit', label: t('commitOnly'), icon: Icons.commit(15) },
+        { id: 'commit-push', label: t('commitAndPush'), icon: Icons.push(15) },
+        { id: 'amend', label: t('commitAmend'), icon: Icons.undo(15) },
+        { type: 'separator', id: 'sep-sync' },
+        { id: 'pull', label: t('pull'), icon: Icons.pull(15) },
+        { id: 'push', label: t('push'), icon: Icons.push(15) },
+        { id: 'sync', label: t('sync'), icon: Icons.sync(15) },
+      ]
+      const onSplitSelect = id => {
+        controller.closeMenu()
+        if (id === 'commit') { void controller.commit(repo, {}); return }
+        if (id === 'commit-push') { void controller.commit(repo, { push: true }); return }
+        if (id === 'amend') { void controller.commit(repo, { amend: true, stageAll: false }); return }
+        if (id === 'pull' || id === 'push' || id === 'sync') void controller.transport(repo.path, id)
+      }
+      const splitMenu = menu !== `${repo.path}:split` ? null : h(PortalMenu, {
+        items: splitItems,
+        anchorPoint: menuAnchor,
+        onSelect: onSplitSelect,
+        onClose: () => controller.closeMenu(),
+      })
 
       const headActions = h('span', { key: 'actions', className: 'dsc-head-actions', onClick: event => event.stopPropagation() },
         h('span', { key: 'quick', className: 'dsc-head-quick' },
@@ -3085,8 +3160,8 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
           h(IconButton, { key: 'sync', title: t('sync'), disabled: busy('sync'), onClick: () => { void controller.transport(repo.path, 'sync') } }, Icons.sync(13)),
           h(IconButton, { key: 'commit', title: t('commitOnly'), disabled: !dirty || busy('commit'), onClick: () => { void controller.commit(repo, { push: false }) } }, Icons.commit(13)),
           h(IconButton, { key: 'history', title: t('viewHistory'), onClick: () => { void controller.openHistory(repo) } }, Icons.history(13))),
-        h('span', { key: 'more', style: { position: 'relative' } },
-          h(IconButton, { title: t('more'), onClick: () => controller.openMenu(`${repo.path}:more`) }, Icons.more(13)),
+        h('span', { key: 'more' },
+          h(IconButton, { title: t('more'), onClick: event => controller.openMenu(`${repo.path}:more`, event, { align: 'right' }) }, Icons.more(13)),
           moreMenu))
 
       const onHeadClick = () => {
@@ -3161,7 +3236,10 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
           title: t('more'),
           'aria-label': t('more'),
           disabled: caretDisabled,
-          onClick: () => controller.openMenu(`${repo.path}:split`),
+          onClick: event => {
+            event.stopPropagation()
+            controller.openMenu(`${repo.path}:split`, event)
+          },
         }, Icons.chevron(11, true)),
         splitMenu)
 
@@ -3500,8 +3578,10 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
       const [draft, setDraft] = React.useState('')
       const kindLabel = kind => t(kind === 'workspace' ? 'kindWorkspace' : (kind === 'manual' ? 'kindManual' : (kind === 'session' ? 'kindSession' : 'kindConfig')))
       return h('div', { className: 'dsc-mask', onClick: () => controller.closeDirectoryDialog() },
-        h('div', { className: 'dsc-modal', role: 'dialog', 'aria-modal': true, onClick: event => event.stopPropagation() },
-          h('div', { className: 'dsc-modal-title' }, t('directoriesTitle')),
+        h('div', { className: 'dsc-modal dsc-modal-wide', role: 'dialog', 'aria-modal': true, onClick: event => event.stopPropagation() },
+          h('div', { className: 'dsc-modal-head' },
+            h('div', { className: 'dsc-modal-title' }, t('directoriesTitle')),
+            h(IconButton, { title: t('close'), onClick: () => controller.closeDirectoryDialog() }, Icons.close(14))),
           h('div', { className: 'dsc-modal-text' }, t('directoriesHint')),
           h('div', { className: 'dsc-dir-list' },
             state.scopes.length === 0 ? h('div', { className: 'dsc-note', style: { padding: '8px' } }, t('directoriesEmpty')) : null,
@@ -3532,12 +3612,14 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
             }),
             h('button', {
               type: 'button',
-              className: 'dsc-btn',
+              className: 'dsc-btn dsc-btn-lg dsc-btn-primary',
               onClick: () => { void controller.addDirectory(draft); setDraft('') },
             }, t('add'))),
-          state.storePath === '' ? null : h('div', { className: 'dsc-note', style: { marginTop: '8px' } }, t('directoriesStored', { path: state.storePath })),
+          state.storePath === '' ? null : h('div', { className: 'dsc-callout dsc-callout-info' },
+            h('span', { className: 'dsc-callout-icon' }, Icons.folder(13)),
+            h('span', null, t('directoriesStored', { path: state.storePath }))),
           h('div', { className: 'dsc-modal-actions' },
-            h('button', { type: 'button', className: 'dsc-btn', onClick: () => controller.closeDirectoryDialog() }, t('close')))))
+            h('button', { type: 'button', className: 'dsc-btn dsc-btn-lg', onClick: () => controller.closeDirectoryDialog() }, t('close')))))
     }
 
     /**
@@ -3548,13 +3630,15 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
     function ConfirmDialog({ confirm, controller, t }) {
       return h('div', { className: 'dsc-mask', onClick: () => controller.closeConfirm() },
         h('div', { className: 'dsc-modal', role: 'alertdialog', 'aria-modal': true, onClick: event => event.stopPropagation() },
-          h('div', { className: 'dsc-modal-title' }, confirm.title),
+          h('div', { className: 'dsc-modal-head' },
+            h('div', { className: 'dsc-modal-title' }, confirm.title),
+            h(IconButton, { title: t('close'), onClick: () => controller.closeConfirm() }, Icons.close(14))),
           h('div', { className: 'dsc-modal-text' }, confirm.message),
           h('div', { className: 'dsc-modal-actions' },
-            h('button', { type: 'button', className: 'dsc-btn', onClick: () => controller.closeConfirm() }, t('cancel')),
+            h('button', { type: 'button', className: 'dsc-btn dsc-btn-lg', onClick: () => controller.closeConfirm() }, t('cancel')),
             h('button', {
               type: 'button',
-              className: confirm.tone === 'danger' ? 'dsc-btn dsc-btn-danger' : 'dsc-btn',
+              className: confirm.tone === 'danger' ? 'dsc-btn dsc-btn-lg dsc-btn-danger' : 'dsc-btn dsc-btn-lg dsc-btn-primary',
               onClick: () => controller.acceptConfirm(),
             }, confirm.confirmLabel))))
     }
@@ -3588,13 +3672,17 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
         h('span', { className: 'dsc-branch-time' }, formatRelativeTime(branch.timestamp, t)))
 
       return h('div', { className: 'dsc-mask', onClick: () => controller.closeBranches() },
-        h('div', { className: 'dsc-modal dsc-branch-modal', role: 'dialog', 'aria-modal': true, onClick: event => event.stopPropagation() },
-          h('div', { className: 'dsc-modal-title' }, `${t('branches')} · ${branches.repoName}`),
+        h('div', { className: 'dsc-modal dsc-modal-wide', role: 'dialog', 'aria-modal': true, onClick: event => event.stopPropagation() },
+          h('div', { className: 'dsc-modal-head' },
+            h('div', { className: 'dsc-modal-title' }, `${t('branches')} · ${branches.repoName}`),
+            h(IconButton, { title: t('close'), onClick: () => controller.closeBranches() }, Icons.close(14))),
           branches.detached === true
             ? h('div', { className: 'dsc-note' }, t('branchDetachedNotice', { oid: branches.oid === '' ? 'HEAD' : branches.oid }))
             : null,
           blocked
-            ? h('div', { className: 'dsc-rebase-bar' }, h('span', { className: 'dsc-rebase-icon' }, Icons.alert(13)), t('branchRebaseBlocked'))
+            ? h('div', { className: 'dsc-callout dsc-callout-warn', style: { marginTop: 0, marginBottom: '10px' } },
+              h('span', { className: 'dsc-callout-icon' }, Icons.alert(13)),
+              h('span', null, t('branchRebaseBlocked')))
             : null,
           h('input', {
             className: 'dsc-input',
@@ -3631,12 +3719,12 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
             }),
             h('button', {
               type: 'button',
-              className: 'dsc-btn',
+              className: 'dsc-btn dsc-btn-lg dsc-btn-primary',
               disabled: blocked || newBranch.trim() === '',
               onClick: () => { void controller.createBranch(repo, newBranch) },
             }, t('createBranchAction'))),
           h('div', { className: 'dsc-modal-actions' },
-            h('button', { type: 'button', className: 'dsc-btn', onClick: () => controller.closeBranches() }, t('close')))))
+            h('button', { type: 'button', className: 'dsc-btn dsc-btn-lg', onClick: () => controller.closeBranches() }, t('close')))))
     }
 
     /**
@@ -3780,27 +3868,43 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
     }
 
     /**
+     * 按名字取官方图标组件；取不到时返回传入的兜底 SVG。
+     * @param {string} key MENU_ICONS 的键。
+     * @param {object | null} [fallbackSvg] 兜底图标。
+     * @returns {object | null} 元素。
+     */
+    function menuIconOrFallback(key, fallbackSvg) {
+      const name = MENU_ICONS[key]
+      const Icon = PRIMITIVES === null ? undefined : PRIMITIVES[name]
+      return typeof Icon === 'function' ? h(Icon, { key: key, size: 16 }) : (fallbackSvg ?? null)
+    }
+
+    /**
      * 按名字取官方图标组件；没有就返回 null（该行不带图标）。
      * @param {string} key MENU_ICONS 的键。
      * @returns {object | null} 元素。
      */
     function menuIcon(key) {
-      const name = MENU_ICONS[key]
-      const Icon = PRIMITIVES === null ? undefined : PRIMITIVES[name]
-      return typeof Icon === 'function' ? h(Icon, { key: key, size: 16 }) : null
+      return menuIconOrFallback(key, null)
     }
 
     /**
-     * 兜底右键菜单（官方 Menu 不可用或渲染异常时启用）：支持子菜单展开与视口防溢出。
-     * @param {{ items: object[], x: number, y: number, onSelect: Function }} props 属性。
+     * 兜底浮层菜单（官方 Menu 不可用或渲染异常时启用）：视觉与官方 Menu 保持一致，
+     * 支持分隔线、禁用项、危险项、子菜单展开与视口防溢出。
+     * @param {{ items: object[], anchorPoint: { x: number, y: number }, onSelect: Function }} props 属性。
      * @returns {object} 元素。
      */
-    function FallbackContextMenu({ items, x, y, onSelect }) {
+    function FallbackMenu({ items, anchorPoint, onSelect }) {
       const [expandedSub, setExpandedSub] = React.useState(null)
+      const x = Number.isFinite(anchorPoint?.x) ? anchorPoint.x : 16
+      const y = Number.isFinite(anchorPoint?.y) ? anchorPoint.y : 48
       const viewportW = typeof window !== 'undefined' && Number.isFinite(window.innerWidth) ? window.innerWidth : 1280
       const viewportH = typeof window !== 'undefined' && Number.isFinite(window.innerHeight) ? window.innerHeight : 800
-      const left = Math.max(8, Math.min(x, viewportW - 228))
-      const top = Math.max(8, Math.min(y, viewportH - 328))
+      const left = Math.max(8, Math.min(x, viewportW - 224))
+      const top = Math.max(8, Math.min(y, viewportH - 340))
+      const renderIcon = icon => (icon === null || icon === undefined
+        ? null
+        : h('span', { className: 'dsc-menu-item-icon' }, icon))
       const row = item => {
         if (item.type === 'separator') return h('div', { key: item.id, className: 'dsc-menu-sep' })
         if (Array.isArray(item.submenu) && item.submenu.length > 0) {
@@ -3809,37 +3913,73 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
             h('button', {
               type: 'button',
               className: 'dsc-menu-item',
+              disabled: item.disabled === true,
               'aria-expanded': isOpen,
               onClick: event => {
                 event.stopPropagation()
+                if (item.disabled === true) return
                 setExpandedSub(isOpen ? null : item.id)
               },
-            }, item.icon ?? null, h('span', { style: { flex: 1 } }, item.label), Icons.chevron(11, isOpen)),
+            }, renderIcon(item.icon), h('span', { style: { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' } }, item.label), Icons.chevron(11, isOpen)),
             isOpen
               ? h('div', { className: 'dsc-menu-sub' }, item.submenu.map(sub => h('button', {
                 key: sub.id,
                 type: 'button',
                 className: 'dsc-menu-sub-item',
+                disabled: sub.disabled === true,
                 onClick: event => {
                   event.stopPropagation()
+                  if (sub.disabled === true) return
                   onSelect(sub.id)
                 },
-              }, sub.icon ?? null, sub.label)))
+              }, renderIcon(sub.icon), h('span', { style: { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' } }, sub.label))))
               : null)
         }
         return h('button', {
           key: item.id,
           type: 'button',
           className: `dsc-menu-item${item.danger === true ? ' dsc-menu-danger' : ''}`,
-          onClick: event => { event.stopPropagation(); onSelect(item.id) },
-        }, item.icon ?? null, item.label)
+          disabled: item.disabled === true,
+          onClick: event => {
+            event.stopPropagation()
+            if (item.disabled === true) return
+            onSelect(item.id)
+          },
+        }, renderIcon(item.icon), h('span', { style: { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' } }, item.label))
       }
       return h('div', {
-        className: 'dsc-context-menu',
+        className: 'dsc-menu-surface',
         role: 'menu',
         style: { left: `${left}px`, top: `${top}px` },
+        onClick: event => event.stopPropagation(),
         onContextMenu: event => event.preventDefault(),
       }, items.map(row))
+    }
+
+    /**
+     * 统一浮层菜单：全部右键菜单与下拉菜单均经此组件渲染，优先走 DSH 官方 `PRIMITIVES.Menu`
+     * （portal 弹出至 body，彻底避免卡片 `overflow: hidden` 裁切），异常时平滑降级为 `FallbackMenu`。
+     * @param {{ items: object[], anchorPoint: { x: number, y: number }, onSelect: Function, onClose: Function }} props 属性。
+     * @returns {object} 元素。
+     */
+    function PortalMenu({ items, anchorPoint, onSelect, onClose }) {
+      const point = anchorPoint ?? { x: 16, y: 48 }
+      const fallback = h(FallbackMenu, { items, anchorPoint: point, onSelect })
+      if (PRIMITIVES !== null && typeof PRIMITIVES.Menu === 'function') {
+        return h(SafeBoundary, { fallback },
+          h(PRIMITIVES.Menu, {
+            open: true,
+            anchor: null,
+            items,
+            onSelect,
+            onClose,
+            portal: true,
+            contextual: true,
+            autoFocus: true,
+            anchorPoint: point,
+          }))
+      }
+      return fallback
     }
 
     /**
@@ -3927,22 +4067,12 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
         if (id === 'add-to-chat' && sessionId !== null) controller.addToChat(sessionId, absolutePath)
       }
 
-      const fallback = h(FallbackContextMenu, { items, x: menu.x, y: menu.y, onSelect: select })
-      if (PRIMITIVES !== null && typeof PRIMITIVES.Menu === 'function') {
-        return h(SafeBoundary, { fallback },
-          h(PRIMITIVES.Menu, {
-            open: true,
-            anchor: null,
-            items,
-            onSelect: select,
-            onClose: () => controller.closeContextMenu(),
-            portal: true,
-            contextual: true,
-            autoFocus: true,
-            anchorPoint: { x: menu.x, y: menu.y },
-          }))
-      }
-      return fallback
+      return h(PortalMenu, {
+        items,
+        anchorPoint: { x: menu.x, y: menu.y },
+        onSelect: select,
+        onClose: () => controller.closeContextMenu(),
+      })
     }
 
     /**
@@ -3954,23 +4084,42 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
       const dot = dialog.path.lastIndexOf('.')
       const slash = dialog.path.lastIndexOf('/')
       const extension = dot > slash + 1 ? `*${dialog.path.slice(dot)}` : ''
+      const optionIcon = () => h('span', { className: 'dsc-menu-item-icon' }, menuIconOrFallback('ignore', Icons.ignore(15)))
       return h('div', { className: 'dsc-mask', onClick: () => controller.closeIgnoreDialog() },
         h('div', { className: 'dsc-modal', role: 'dialog', 'aria-modal': true, onClick: event => event.stopPropagation() },
-          h('div', { className: 'dsc-modal-title' }, t('ignoreTitle')),
-          dialog.status !== 'U' ? h('div', { className: 'dsc-error' }, t('ignoreTrackedWarning')) : null,
-          h('div', { className: 'dsc-add-row' },
+          h('div', { className: 'dsc-modal-head' },
+            h('div', { className: 'dsc-modal-title' }, t('ignoreTitle')),
+            h(IconButton, { title: t('close'), onClick: () => controller.closeIgnoreDialog() }, Icons.close(14))),
+          dialog.status !== 'U'
+            ? h('div', { className: 'dsc-callout dsc-callout-warn', style: { marginTop: 0 } },
+              h('span', { className: 'dsc-callout-icon' }, Icons.alert(14)),
+              h('span', null, t('ignoreTrackedWarning')))
+            : null,
+          h('div', { className: 'dsc-option-list' },
             h('button', {
               type: 'button',
-              className: 'dsc-btn',
+              className: 'dsc-option-card',
+              title: t('ignoreFile', { path: dialog.path }),
               onClick: () => { void controller.confirmIgnore('file') },
-            }, t('ignoreFile', { path: dialog.path })),
+            },
+              optionIcon(),
+              h('span', { className: 'dsc-option-body' },
+                h('span', { className: 'dsc-option-title' }, t('ignoreFileTitle')),
+                h('span', { className: 'dsc-option-code' }, dialog.path)),
+              Icons.chevron(12, false)),
             extension === '' ? null : h('button', {
               type: 'button',
-              className: 'dsc-btn',
+              className: 'dsc-option-card',
+              title: t('ignoreExtension', { pattern: extension }),
               onClick: () => { void controller.confirmIgnore('extension') },
-            }, t('ignoreExtension', { pattern: extension }))),
+            },
+              optionIcon(),
+              h('span', { className: 'dsc-option-body' },
+                h('span', { className: 'dsc-option-title' }, t('ignoreExtensionTitle')),
+                h('span', { className: 'dsc-option-code' }, extension)),
+              Icons.chevron(12, false))),
           h('div', { className: 'dsc-modal-actions' },
-            h('button', { type: 'button', className: 'dsc-btn', onClick: () => controller.closeIgnoreDialog() }, t('cancel')))))
+            h('button', { type: 'button', className: 'dsc-btn dsc-btn-lg', onClick: () => controller.closeIgnoreDialog() }, t('cancel')))))
     }
 
     /**
@@ -3985,16 +4134,22 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
         ['vscode', t('editorCode')],
         ['system', t('editorSystem')],
       ]
-      const detected = Object.entries(state.editors ?? {})
+      const editors = state.editors ?? {}
+      const detected = Object.entries(editors)
         .filter(([, value]) => typeof value === 'string' && value !== '')
         .map(([id]) => (id === 'cursor' ? 'Cursor' : 'VS Code'))
+      const renderBadge = value => {
+        if (value !== 'cursor' && value !== 'vscode') return null
+        const found = typeof editors[value] === 'string' && editors[value] !== ''
+        return h('span', { className: found ? 'dsc-badge-ok' : 'dsc-badge-muted' }, t(found ? 'editorDetectedBadge' : 'editorNotDetectedBadge'))
+      }
       return h('div', { className: 'dsc-mask', onClick: () => controller.closeSettings() },
         h('div', { className: 'dsc-modal', role: 'dialog', 'aria-modal': true, onClick: event => event.stopPropagation() },
           h('div', { className: 'dsc-modal-head' },
             h('div', { className: 'dsc-modal-title' }, t('externalTools')),
-            h(IconButton, { title: t('close'), onClick: () => controller.closeSettings() }, Icons.close(13))),
+            h(IconButton, { title: t('close'), onClick: () => controller.closeSettings() }, Icons.close(14))),
           h('div', { className: 'dsc-modal-text' }, t('editorPreference')),
-          h('div', { className: 'dsc-list' }, options.map(([value, label]) => h('button', {
+          h('div', { className: 'dsc-list', style: { margin: 0 } }, options.map(([value, label]) => h('button', {
             key: value,
             type: 'button',
             className: `dsc-radio${state.editor === value ? ' dsc-radio-active' : ''}`,
@@ -4006,11 +4161,15 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
               className: 'dsc-radio-dot',
               'data-on': state.editor === value ? 'true' : 'false',
             }),
-            h('span', { key: 'label', className: 'dsc-radio-label' }, label)))),
-          h('div', { className: 'dsc-note' }, detected.length === 0 ? t('editorsNone') : t('editorsDetected', { list: detected.join(', ') })),
-          h('div', { className: 'dsc-note' }, t(state.desktopService === true ? 'desktopOfficial' : 'desktopBuiltin')),
+            h('span', { key: 'label', className: 'dsc-radio-label' }, label),
+            renderBadge(value)))),
+          h('div', { className: 'dsc-callout dsc-callout-info' },
+            h('span', { className: 'dsc-callout-icon' }, Icons.settings(13)),
+            h('div', { style: { display: 'flex', flexDirection: 'column', gap: '3px' } },
+              h('div', null, detected.length === 0 ? t('editorsNone') : t('editorsDetected', { list: detected.join(', ') })),
+              h('div', null, t(state.desktopService === true ? 'desktopOfficial' : 'desktopBuiltin')))),
           h('div', { className: 'dsc-modal-actions' },
-            h('button', { type: 'button', className: 'dsc-btn', onClick: () => controller.closeSettings() }, t('close')))))
+            h('button', { type: 'button', className: 'dsc-btn dsc-btn-lg', onClick: () => controller.closeSettings() }, t('close')))))
     }
 
     /**
@@ -4027,6 +4186,7 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
       React.useEffect(() => { void controller.boot() }, [controller])
       React.useEffect(() => {
         if (state.menu === null) return undefined
+        if (PRIMITIVES !== null && typeof PRIMITIVES.Menu === 'function') return undefined
         const close = () => controller.closeMenu()
         const onKey = event => { if (event.key === 'Escape') controller.closeMenu() }
         const timer = window.setTimeout(() => {
@@ -4082,42 +4242,73 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
         ? selectedRepo
         : (state.overviewRepo === null ? undefined : repos.find(repo => repo.path === state.overviewRepo))
 
+      const menuAnchor = state.menuAnchor ?? { x: 16, y: 48 }
+      const activeScope = state.scopes.find(item => item.id === state.scope)
+      const scopeLabel = activeScope === undefined ? t('allWorkspaces') : `${activeScope.title} — ${activeScope.path}`
+      const scopeItems = [
+        { id: 'all', label: t('allWorkspaces'), icon: state.scope === 'all' ? menuIconOrFallback('unstage', Icons.check(14)) : null },
+        ...(state.scopes.length > 0 ? [{ type: 'separator', id: 'sep-scopes' }] : []),
+        ...state.scopes.map(scope => ({
+          id: scope.id,
+          label: `${scope.title} — ${scope.path}`,
+          icon: state.scope === scope.id ? menuIconOrFallback('unstage', Icons.check(14)) : null,
+        })),
+      ]
+      const strategyItems = [
+        { id: 'rebase', label: t('strategyRebase'), icon: state.pullStrategy === 'rebase' ? menuIconOrFallback('unstage', Icons.check(14)) : null },
+        { id: 'merge', label: t('strategyMerge'), icon: state.pullStrategy === 'merge' ? menuIconOrFallback('unstage', Icons.check(14)) : null },
+      ]
+
       const toolbar = h('div', { key: 'toolbar', className: 'dsc-topbar' },
         h('span', { key: 'title', className: 'dsc-title' }, t('panel')),
         h('span', { key: 'total', className: `dsc-total${state.total === 0 ? ' dsc-total-zero' : ''}`, title: t('overviewChanges') }, String(state.total)),
-        h('select', {
-          key: 'scope',
-          className: 'dsc-select',
-          title: t('scope'),
-          value: state.scope,
-          onChange: event => { void controller.selectScope(event.target.value) },
-        },
-          h('option', { key: 'all', value: 'all' }, t('allWorkspaces')),
-          state.scopes.map(scope => h('option', { key: scope.id, value: scope.id }, `${scope.title} — ${scope.path}`))),
+        h('span', { key: 'scope' },
+          h('button', {
+            type: 'button',
+            className: 'dsc-select-btn',
+            title: t('scope'),
+            'aria-haspopup': 'menu',
+            'aria-expanded': state.menu === 'scope',
+            onClick: event => {
+              event.stopPropagation()
+              controller.openMenu('scope', event)
+            },
+          },
+            h('span', { className: 'dsc-select-label' }, scopeLabel),
+            Icons.chevron(11, true)),
+          state.menu !== 'scope' ? null : h(PortalMenu, {
+            items: scopeItems,
+            anchorPoint: menuAnchor,
+            onSelect: id => {
+              controller.closeMenu()
+              void controller.selectScope(id)
+            },
+            onClose: () => controller.closeMenu(),
+          })),
         h('button', { key: 'dirs', type: 'button', className: 'dsc-btn', onClick: () => controller.openDirectoryDialog() }, Icons.folder(12), t('manageDirectories')),
-        h('span', { key: 'strategy', style: { position: 'relative' } },
+        h('span', { key: 'strategy' },
           h('button', {
             type: 'button',
             className: 'dsc-btn',
             title: t('pullStrategy'),
-            onClick: () => controller.openMenu('strategy'),
+            'aria-haspopup': 'menu',
+            'aria-expanded': state.menu === 'strategy',
+            onClick: event => {
+              event.stopPropagation()
+              controller.openMenu('strategy', event)
+            },
           },
             state.pullStrategy === 'merge' ? Icons.merge(12) : Icons.branch(12),
             state.pullStrategy === 'merge' ? 'Merge' : 'Rebase',
             Icons.chevron(10, true)),
-          state.menu !== 'strategy' ? null : h('div', { className: 'dsc-menu dsc-menu-right' },
-            h('button', {
-              key: 'rebase',
-              type: 'button',
-              className: 'dsc-menu-item',
-              onClick: () => { void controller.setPullStrategy('rebase') },
-            }, state.pullStrategy === 'rebase' ? '✓' : '', t('strategyRebase')),
-            h('button', {
-              key: 'merge',
-              type: 'button',
-              className: 'dsc-menu-item',
-              onClick: () => { void controller.setPullStrategy('merge') },
-            }, state.pullStrategy === 'merge' ? '✓' : '', t('strategyMerge')))),
+          state.menu !== 'strategy' ? null : h(PortalMenu, {
+            items: strategyItems,
+            anchorPoint: menuAnchor,
+            onSelect: id => {
+              void controller.setPullStrategy(id)
+            },
+            onClose: () => controller.closeMenu(),
+          })),
         h('button', {
           key: 'only-changed',
           type: 'button',
