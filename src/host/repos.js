@@ -36,7 +36,7 @@ async function hasGitDirectory(directory) {
  * @param {string} repository 仓库工作区路径。
  * @returns {Promise<string | null>} git 目录绝对路径。
  */
-async function resolveGitDirectory(repository) {
+export async function resolveGitDirectory(repository) {
   const entry = path.join(repository, '.git')
   const stats = await fs.stat(entry).catch(() => null)
   if (stats === null) return null
@@ -46,6 +46,36 @@ async function resolveGitDirectory(repository) {
   if (match === null) return null
   const target = match[1].trim()
   return path.isAbsolute(target) ? target : path.resolve(repository, target)
+}
+
+/**
+ * 解析仓库的公共 git 目录（worktree 会通过 `commondir` 共享 refs 与 stash）。
+ * @param {string} repository 仓库工作区路径。
+ * @returns {Promise<string | null>} 公共 git 目录绝对路径。
+ */
+export async function resolveCommonGitDirectory(repository) {
+  const gitDirectory = await resolveGitDirectory(repository)
+  if (gitDirectory === null) return null
+  const common = await fs.readFile(path.join(gitDirectory, 'commondir'), 'utf8').catch(() => '')
+  const trimmed = common.trim()
+  if (trimmed === '') return gitDirectory
+  return path.isAbsolute(trimmed) ? trimmed : path.resolve(gitDirectory, trimmed)
+}
+
+/**
+ * 快速探测仓库是否存在储藏记录（避免对无储藏仓库每次拉起 `git stash list` 子进程）。
+ * @param {string} repository 仓库工作区路径。
+ * @returns {Promise<boolean>} 是否可能存在储藏记录。
+ */
+export async function hasStashEntries(repository) {
+  const commonDir = await resolveCommonGitDirectory(repository)
+  if (commonDir === null) return true
+  const checks = await Promise.all([
+    fs.stat(path.join(commonDir, 'reftable')).then(() => true, () => false),
+    fs.stat(path.join(commonDir, 'refs', 'stash')).then(() => true, () => false),
+    fs.stat(path.join(commonDir, 'logs', 'refs', 'stash')).then(() => true, () => false),
+  ])
+  return checks.some(Boolean)
 }
 
 /**

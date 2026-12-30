@@ -64,19 +64,22 @@ export function parseNumstat(text) {
 }
 
 /**
- * 读取仓库的未暂存 / 已暂存行数统计。
+ * 读取仓库的未暂存 / 已暂存行数统计（可按需跳过干净侧，避免无谓子进程）。
  * @param {ReturnType<import('./git.js').createGitRunner>} git 执行器。
  * @param {string} repository 仓库真实路径。
+ * @param {{ needUnstaged?: boolean, needStaged?: boolean }} [options] 选项。
  * @returns {Promise<{ unstaged: Map<string, object>, staged: Map<string, object> }>} 统计。
  */
-export async function readNumstat(git, repository) {
+export async function readNumstat(git, repository, options = {}) {
+  const needUnstaged = options.needUnstaged !== false
+  const needStaged = options.needStaged !== false
   const [unstaged, staged] = await Promise.all([
-    git.safe(repository, ['diff', '--numstat', '-z', '--no-color', '--no-ext-diff']),
-    git.safe(repository, ['diff', '--cached', '--numstat', '-z', '--no-color', '--no-ext-diff']),
+    needUnstaged ? git.safe(repository, ['diff', '--numstat', '-z', '--no-color', '--no-ext-diff']) : null,
+    needStaged ? git.safe(repository, ['diff', '--cached', '--numstat', '-z', '--no-color', '--no-ext-diff']) : null,
   ])
   return {
-    unstaged: unstaged.ok ? parseNumstat(unstaged.stdout) : new Map(),
-    staged: staged.ok ? parseNumstat(staged.stdout) : new Map(),
+    unstaged: unstaged !== null && unstaged.ok ? parseNumstat(unstaged.stdout) : new Map(),
+    staged: staged !== null && staged.ok ? parseNumstat(staged.stdout) : new Map(),
   }
 }
 

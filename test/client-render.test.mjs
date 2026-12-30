@@ -161,6 +161,9 @@ const routes = {
     repositories,
     total: repositories.reduce((sum, repo) => sum + repo.total, 0),
   },
+  repoStatus: payload => ({
+    repository: repositories.find(repo => repo.path === payload?.repo) ?? null,
+  }),
   diff: await buildFileDiff(gitRunner, repoA, 'README.md'),
   stashDiff: {
     ref: 'stash@{0}',
@@ -266,7 +269,7 @@ const fakeFetch = async (url, init) => {
     return { status: 400, json: async () => ({ ok: false, error: { code: 'rebase-conflict', message: '拉取时变基冲突，已停止（不会推送）。冲突文件：README.md' } }) }
   }
   const route = routes[action]
-  const value = typeof route === 'function' ? route(payload) : route
+  const value = await (typeof route === 'function' ? route(payload) : route)
   return { status: 200, json: async () => ({ ok: true, value: value ?? {} }) }
 }
 
@@ -1171,7 +1174,7 @@ controller.clearLineSelection()
 // 提交历史/储藏不做行级操作（patchable 缺省为 false）
 assert.equal(controller.store.getState().diff?.patchable, true)
 
-// R04: applyHunk 成功后应触发重新拉取 diff
+// R04: applyHunk 成功后应触发重新拉取 diff（且走单仓库 repoStatus 而非全量 status）
 calls.length = 0
 await controller.openDiff(alphaRepoV4(), 'README.md', false)
 await new Promise(resolve => setTimeout(resolve, 15))
@@ -1179,6 +1182,8 @@ calls.length = 0
 await controller.applyHunk(alphaRepoV4(), { path: 'README.md', staged: false }, { index: 0, header: '@@ -1,3 +1,4 @@' }, 'stage')
 await new Promise(resolve => setTimeout(resolve, 20))
 assert.ok(calls.some(entry => entry.action === 'diff'), 'applyHunk 成功后应重新加载 Diff')
+assert.ok(calls.some(entry => entry.action === 'repoStatus'), 'applyHunk 后应增量刷新 repoStatus')
+assert.equal(calls.some(entry => entry.action === 'status'), false, 'applyHunk 后不应触发全量 status 重扫')
 
 // R10: MM 文件仅高亮当前选中一侧，且右键菜单透传 staged
 controller.store.setState(prev => ({
@@ -1232,6 +1237,131 @@ fakePrimitives.Menu = origMenu
 controller.closeContextMenu()
 
 routes.diff = originalDiffRoute
+
+// PERF: 乐观暂存（0ms 立即生效）+ 增量 repoStatus + 慢全量 status 不得覆盖新状态
+{
+  const perfRepo = controller.store.getState().repositories.find(repo => repo.name === 'alpha')
+  const perfPath = perfRepo.path
+  const origStageRoute = routes.stage
+  const origUnstageRoute = routes.unstage
+  const origDiscardRoute = routes.discard
+  const origStatusRoute = routes.status
+  const origRepoStatusRoute = routes.repoStatus
+
+  let currentAlpha = {
+    ...perfRepo,
+    staged: [],
+    changes: [{ path: 'README.md', status: 'M', staged: false, additions: 2, deletions: 1 }],
+    total: 1,
+  }
+  controller.store.setState(prev => ({
+    repositories: prev.repositories.map(repo => (repo.path === perfPath ? currentAlpha : repo)),
+  }))
+
+  let releaseStage = null
+  const stageGate = new Promise(resolve => { releaseStage = resolve })
+  routes.stage = async () => {
+    await stageGate
+    currentAlpha = {
+      ...currentAlpha,
+      staged: [{ path: 'README.md', status: 'M', staged: true, additions: 2, deletions: 1 }],
+      changes: [],
+      total: 1,
+    }
+    return { staged: ['README.md'] }
+  }
+  routes.repoStatus = payload => ({
+    repository: payload?.repo === perfPath ? currentAlpha : (repositories.find(repo => repo.path === payload?.repo) ?? null),
+  })
+
+  calls.length = 0
+  const stagePromise = controller.stage(perfPath, ['README.md'])
+  // 请求尚未返回时，store 必须已完成乐观更新（0ms 立即移入暂存的更改）
+  const optimisticNow = controller.store.getState().repositories.find(repo => repo.path === perfPath)
+  assert.equal(optimisticNow.staged.some(entry => entry.path === 'README.md'), true, 'stage 应在网络返回前 0ms 乐观移入暂存区')
+  assert.equal(optimisticNow.changes.some(entry => entry.path === 'README.md'), false, 'stage 应在网络返回前 0ms 乐观移出工作区')
+  releaseStage()
+  await stagePromise
+  await new Promise(resolve => setTimeout(resolve, 10))
+  assert.ok(calls.some(entry => entry.action === 'repoStatus'), 'stage 后应调用单仓库 repoStatus')
+  assert.equal(calls.some(entry => entry.action === 'status'), false, 'stage 后不应触发全量 status')
+
+  // unstage / discard 同样走单仓库 repoStatus
+  routes.unstage = () => {
+    currentAlpha = {
+      ...currentAlpha,
+      staged: [],
+      changes: [{ path: 'README.md', status: 'M', staged: false, additions: 2, deletions: 1 }],
+      total: 1,
+    }
+    return { unstaged: ['README.md'] }
+  }
+  calls.length = 0
+  await controller.unstage(perfPath, ['README.md'])
+  await new Promise(resolve => setTimeout(resolve, 10))
+  assert.ok(calls.some(entry => entry.action === 'repoStatus'), 'unstage 后应调用单仓库 repoStatus')
+  assert.equal(calls.some(entry => entry.action === 'status'), false, 'unstage 后不应触发全量 status')
+
+  routes.discard = () => {
+    currentAlpha = { ...currentAlpha, staged: [], changes: [], total: 0 }
+    return { discarded: ['README.md'] }
+  }
+  calls.length = 0
+  controller.discard(currentAlpha, ['README.md'], false)
+  controller.acceptConfirm()
+  await new Promise(resolve => setTimeout(resolve, 20))
+  assert.ok(calls.some(entry => entry.action === 'repoStatus'), 'discard 后应调用单仓库 repoStatus')
+  assert.equal(calls.some(entry => entry.action === 'status'), false, 'discard 后不应触发全量 status')
+
+  // 慢返回的过期全量 status 不得覆盖期间更新的单仓库状态
+  let releaseSlowStatus = null
+  const slowStatusGate = new Promise(resolve => { releaseSlowStatus = resolve })
+  const staleAlpha = {
+    ...currentAlpha,
+    staged: [],
+    changes: [{ path: 'STALE.md', status: 'M', staged: false }],
+    total: 1,
+  }
+  routes.status = async () => {
+    await slowStatusGate
+    return {
+      scope: 'all',
+      scopes,
+      scanned: scopes.slice(0, 2),
+      missing: [],
+      repositories: repositories.map(repo => (repo.path === perfPath ? staleAlpha : repo)),
+      total: 99,
+    }
+  }
+  const slowRefresh = controller.refresh({ silent: true })
+  // 在慢 status 未返回前，对 alpha 执行一次新的 stage 操作
+  routes.stage = () => {
+    currentAlpha = {
+      ...currentAlpha,
+      staged: [{ path: 'NEW.md', status: 'A', staged: true }],
+      changes: [],
+      total: 1,
+    }
+    return { staged: ['NEW.md'] }
+  }
+  controller.store.setState(prev => ({
+    repositories: prev.repositories.map(repo => (repo.path === perfPath
+      ? { ...repo, staged: [], changes: [{ path: 'NEW.md', status: 'U', staged: false }], total: 1 }
+      : repo)),
+  }))
+  await controller.stage(perfPath, ['NEW.md'])
+  releaseSlowStatus()
+  await slowRefresh
+  const afterSlow = controller.store.getState().repositories.find(repo => repo.path === perfPath)
+  assert.equal(afterSlow.staged.some(entry => entry.path === 'NEW.md'), true, '过期全量 status 不得覆盖较新的单仓库暂存状态')
+  assert.equal(afterSlow.changes.some(entry => entry.path === 'STALE.md'), false, '过期全量 status 不得把旧文件写回')
+
+  routes.stage = origStageRoute
+  routes.unstage = origUnstageRoute
+  routes.discard = origDiscardRoute
+  routes.status = origStatusRoute
+  routes.repoStatus = origRepoStatusRoute
+}
 
 controller.dispose()
 console.log('client-render.test.mjs 通过')

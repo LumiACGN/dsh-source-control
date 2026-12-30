@@ -34,7 +34,7 @@ const DEFAULT_CONFIG = {
   /** 拉取策略默认值：rebase（线性历史）或 merge。界面上的切换会持久化覆盖它。 */
   pullStrategy: 'rebase',
   /** 同时执行的 git 子进程上限（多仓库刷新时防止 Windows 卡顿）。 */
-  maxConcurrency: 4,
+  maxConcurrency: 6,
 }
 
 /** 缺少 webServer 时插件不激活，避免在无 Web 界面的组合里报错。 */

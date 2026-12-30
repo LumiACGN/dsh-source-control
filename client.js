@@ -902,7 +902,15 @@ window.__ModuleLoader__.load({
       let pollTimer = null
       let visibilityHandler = null
       let focusHandler = null
-      let refreshing = false
+      let silentRefreshing = false
+      let statusSeq = 0
+      const repoVersions = new Map()
+      const getRepoVersion = repoPath => repoVersions.get(repoPath) ?? 0
+      const bumpRepoVersion = repoPath => {
+        const next = getRepoVersion(repoPath) + 1
+        repoVersions.set(repoPath, next)
+        return next
+      }
       // 递增请求序号：丢弃慢返回的过期异步响应，防止覆盖最新视图。
       let diffSeq = 0
       let stashDiffSeq = 0
@@ -1016,7 +1024,10 @@ window.__ModuleLoader__.load({
 
       /**
        * 扫描当前范围并同步选中状态。
-       * @param {{ silent?: boolean }} [options] silent=true 时不切换 loading（用于聚焦/轮询刷新）。
+       * - 静默轮询/聚焦刷新并发时合并为一次；
+       * - 显式刷新绝不会被后台静默刷新吞掉；
+       * - 响应回来时保留期间已被单仓库增量刷新或乐观更新推进过的仓库。
+       * @param {{ silent?: boolean, reloadDiff?: boolean }} [options] 选项。
        */
       async function refresh(options = {}) {
         const silent = options.silent === true
@@ -1024,13 +1035,25 @@ window.__ModuleLoader__.load({
           await boot()
           return
         }
-        if (refreshing) return
-        refreshing = true
+        if (silent && silentRefreshing) return
+        if (silent) silentRefreshing = true
+        const seq = ++statusSeq
+        const snapshotVersions = new Map(repoVersions)
         if (!silent) store.setState({ loading: true })
         try {
           const data = await call('status', { scope: store.getState().scope })
-          const repositories = Array.isArray(data?.repositories) ? data.repositories : []
+          if (seq !== statusSeq) return
+          const incoming = Array.isArray(data?.repositories) ? data.repositories : []
           store.setState(state => {
+            const existingByPath = new Map(state.repositories.map(repo => [repo.path, repo]))
+            const repositories = incoming.map(repo => {
+              const currentVersion = getRepoVersion(repo.path)
+              const snapVersion = snapshotVersions.get(repo.path) ?? 0
+              if (currentVersion !== snapVersion) {
+                return existingByPath.get(repo.path) ?? repo
+              }
+              return repo
+            })
             const expanded = { ...state.expanded }
             // 只有用户没手动动过的仓库才跟随「有改动就展开、干净就折叠」的默认策略。
             for (const repo of repositories) {
@@ -1042,7 +1065,7 @@ window.__ModuleLoader__.load({
               scopes: Array.isArray(data?.scopes) ? data.scopes : state.scopes,
               scanned: Array.isArray(data?.scanned) ? data.scanned : [],
               missing: Array.isArray(data?.missing) ? data.missing : [],
-              total: typeof data?.total === 'number' ? data.total : repositories.reduce((sum, repo) => sum + (repo.total ?? 0), 0),
+              total: repositories.reduce((sum, repo) => sum + (repo.total ?? 0), 0),
               expanded,
               loading: false,
               error: null,
@@ -1050,10 +1073,144 @@ window.__ModuleLoader__.load({
           })
           syncSelectionAfterRefresh({ reloadDiff: options.reloadDiff === true })
         } catch (error) {
-          store.setState({ loading: false, error: error instanceof Error ? error.message : String(error) })
+          if (seq === statusSeq) {
+            store.setState({ loading: false, error: error instanceof Error ? error.message : String(error) })
+          }
         } finally {
-          refreshing = false
+          if (silent) silentRefreshing = false
         }
+      }
+
+      /**
+       * 仅刷新单个仓库状态（避免每次暂存/提交/储藏后重扫全部工作区）。
+       * @param {string} repoPath 仓库路径。
+       * @param {{ reloadDiff?: boolean }} [options] 选项。
+       */
+      async function refreshRepo(repoPath, options = {}) {
+        const version = bumpRepoVersion(repoPath)
+        try {
+          const data = await call('repoStatus', { repo: repoPath })
+          if (getRepoVersion(repoPath) !== version) return
+          const next = data?.repository
+          if (next === null || next === undefined || typeof next !== 'object' || !Array.isArray(next.staged)) {
+            await refresh({ silent: true, reloadDiff: options.reloadDiff === true })
+            return
+          }
+          store.setState(state => {
+            const index = state.repositories.findIndex(repo => repo.path === repoPath)
+            if (index < 0) return {}
+            const existing = state.repositories[index]
+            const merged = {
+              ...next,
+              name: existing.name ?? next.name,
+              primary: existing.primary ?? next.primary,
+              workspacePath: existing.workspacePath ?? next.workspacePath,
+              workspaceTitle: existing.workspaceTitle ?? next.workspaceTitle,
+              workspaceKind: existing.workspaceKind ?? next.workspaceKind,
+            }
+            const repositories = state.repositories.slice()
+            repositories[index] = merged
+            const expanded = state.touched[repoPath] === true
+              ? state.expanded
+              : { ...state.expanded, [repoPath]: hasUncommitted(merged) }
+            return {
+              repositories,
+              total: repositories.reduce((sum, repo) => sum + (repo.total ?? 0), 0),
+              expanded,
+            }
+          })
+          syncSelectionAfterRefresh({ reloadDiff: options.reloadDiff === true })
+        } catch (error) {
+          if (getRepoVersion(repoPath) !== version) return
+          toast('error', error instanceof Error ? error.message : String(error))
+        }
+      }
+
+      /**
+       * 对指定仓库立即应用乐观状态更新，并推进其版本号防止被过期全量扫描覆盖。
+       * @param {string} repoPath 仓库路径。
+       * @param {(repo: object) => object} transform 变换函数。
+       */
+      function applyOptimisticRepo(repoPath, transform) {
+        bumpRepoVersion(repoPath)
+        store.setState(state => {
+          const index = state.repositories.findIndex(repo => repo.path === repoPath)
+          if (index < 0) return {}
+          const updated = transform(state.repositories[index])
+          if (updated === null || updated === undefined || updated === state.repositories[index]) return {}
+          const staged = Array.isArray(updated.staged) ? updated.staged : []
+          const changes = Array.isArray(updated.changes) ? updated.changes : []
+          const next = { ...updated, staged, changes, total: staged.length + changes.length }
+          const repositories = state.repositories.slice()
+          repositories[index] = next
+          return {
+            repositories,
+            total: repositories.reduce((sum, repo) => sum + (repo.total ?? 0), 0),
+          }
+        })
+      }
+
+      /**
+       * 乐观暂存：把指定路径（或 null 表示全部）从 changes 移入 staged。
+       * @param {object} repo 仓库。
+       * @param {string[] | null} paths 路径列表。
+       * @returns {object} 更新后的仓库。
+       */
+      function optimisticStage(repo, paths) {
+        const targets = paths === null ? null : new Set(paths)
+        const staged = (repo.staged ?? []).slice()
+        const stagedPaths = new Set(staged.map(entry => entry.path))
+        const changes = []
+        for (const entry of repo.changes ?? []) {
+          if (targets === null || targets.has(entry.path)) {
+            if (!stagedPaths.has(entry.path)) {
+              staged.push({ ...entry, status: entry.status === 'U' ? 'A' : entry.status, staged: true })
+              stagedPaths.add(entry.path)
+            }
+          } else {
+            changes.push(entry)
+          }
+        }
+        return { ...repo, staged, changes }
+      }
+
+      /**
+       * 乐观取消暂存：把指定路径（或 null 表示全部）从 staged 移回 changes。
+       * @param {object} repo 仓库。
+       * @param {string[] | null} paths 路径列表。
+       * @returns {object} 更新后的仓库。
+       */
+      function optimisticUnstage(repo, paths) {
+        const targets = paths === null ? null : new Set(paths)
+        const changes = (repo.changes ?? []).slice()
+        const changePaths = new Set(changes.map(entry => entry.path))
+        const staged = []
+        for (const entry of repo.staged ?? []) {
+          if (targets === null || targets.has(entry.path)) {
+            if (!changePaths.has(entry.path)) {
+              changes.push({ ...entry, staged: false })
+              changePaths.add(entry.path)
+            }
+          } else {
+            staged.push(entry)
+          }
+        }
+        return { ...repo, staged, changes }
+      }
+
+      /**
+       * 乐观丢弃：移除指定一侧的匹配文件。
+       * @param {object} repo 仓库。
+       * @param {string[]} paths 路径列表。
+       * @param {boolean} staged 是否丢弃暂存侧。
+       * @returns {object} 更新后的仓库。
+       */
+      function optimisticDiscard(repo, paths, staged) {
+        const targets = new Set(paths)
+        if (staged === true) {
+          return { ...repo, staged: (repo.staged ?? []).filter(entry => !targets.has(entry.path)) }
+        }
+        return { ...repo, changes: (repo.changes ?? []).filter(entry => !targets.has(entry.path)) }
       }
 
       /**
@@ -1137,23 +1294,35 @@ window.__ModuleLoader__.load({
 
       /**
        * 在忙状态标记下执行一个仓库操作。
+       * - 传入 `optimistic` 时立刻更新文件树，请求成功后马上提示并增量校正；
+       * - 未传入时先完成单仓库增量刷新再弹出成功提示，避免「提示成功但列表迟迟不动」。
        * @param {string} repoPath 仓库路径。
        * @param {string} key 操作键。
        * @param {() => Promise<any>} operation 动作。
        * @param {string} [successText] 成功提示。
-       * @param {{ reloadDiff?: boolean }} [options] 选项。
+       * @param {{ reloadDiff?: boolean, skipRefresh?: boolean, refreshOnError?: boolean, optimistic?: (repo: object) => object }} [options] 选项。
        * @returns {Promise<boolean>} 是否成功。
        */
       async function run(repoPath, key, operation, successText, options = {}) {
         const busyKey = `${repoPath}:${key}`
+        const hasOptimistic = typeof options.optimistic === 'function'
         store.setState(state => ({ busy: { ...state.busy, [busyKey]: true }, menu: null }))
+        if (hasOptimistic) applyOptimisticRepo(repoPath, options.optimistic)
         try {
           await operation()
-          if (successText !== undefined && successText !== '') toast('success', successText)
-          await refresh({ reloadDiff: options.reloadDiff === true })
+          if (hasOptimistic) {
+            if (successText !== undefined && successText !== '') toast('success', successText)
+            if (options.skipRefresh !== true) await refreshRepo(repoPath, { reloadDiff: options.reloadDiff === true })
+          } else {
+            if (options.skipRefresh !== true) await refreshRepo(repoPath, { reloadDiff: options.reloadDiff === true })
+            if (successText !== undefined && successText !== '') toast('success', successText)
+          }
           return true
         } catch (error) {
           toast('error', error instanceof Error ? error.message : String(error))
+          if (hasOptimistic || options.refreshOnError === true) {
+            await refreshRepo(repoPath, { reloadDiff: options.reloadDiff === true })
+          }
           return false
         } finally {
           store.setState(state => {
@@ -1329,7 +1498,13 @@ window.__ModuleLoader__.load({
        * @param {string[]} paths 相对路径。
        */
       async function stage(repoPath, paths) {
-        await run(repoPath, 'stage', () => call('stage', { repo: repoPath, paths }), runtime.t('stagedToast'))
+        await run(
+          repoPath,
+          'stage',
+          () => call('stage', { repo: repoPath, paths }),
+          runtime.t('stagedToast'),
+          { optimistic: repo => optimisticStage(repo, paths) },
+        )
       }
 
       /**
@@ -1338,21 +1513,39 @@ window.__ModuleLoader__.load({
        * @param {string[]} paths 相对路径。
        */
       async function unstage(repoPath, paths) {
-        await run(repoPath, 'unstage', () => call('unstage', { repo: repoPath, paths }), runtime.t('unstagedToast'))
+        await run(
+          repoPath,
+          'unstage',
+          () => call('unstage', { repo: repoPath, paths }),
+          runtime.t('unstagedToast'),
+          { optimistic: repo => optimisticUnstage(repo, paths) },
+        )
       }
 
       /**
        * @param {string} repoPath 仓库路径。
        */
       async function stageAll(repoPath) {
-        await run(repoPath, 'stage', () => call('stageAll', { repo: repoPath }), runtime.t('stagedToast'))
+        await run(
+          repoPath,
+          'stage',
+          () => call('stageAll', { repo: repoPath }),
+          runtime.t('stagedToast'),
+          { optimistic: repo => optimisticStage(repo, null) },
+        )
       }
 
       /**
        * @param {string} repoPath 仓库路径。
        */
       async function unstageAll(repoPath) {
-        await run(repoPath, 'unstage', () => call('unstageAll', { repo: repoPath }), runtime.t('unstagedToast'))
+        await run(
+          repoPath,
+          'unstage',
+          () => call('unstageAll', { repo: repoPath }),
+          runtime.t('unstagedToast'),
+          { optimistic: repo => optimisticUnstage(repo, null) },
+        )
       }
 
       /**
@@ -1446,13 +1639,13 @@ window.__ModuleLoader__.load({
        * @param {object} stash 储藏记录。
        */
       async function stashApplyOrPop(action, repo, stash) {
-        const ok = await run(
+        await run(
           repo.path,
           action === 'pop' ? 'stash-pop' : 'stash-apply',
           () => call(action === 'pop' ? 'stashPop' : 'stashApply', { repo: repo.path, index: stash.index }),
           runtime.t(action === 'pop' ? 'stashPopped' : 'stashApplied'),
+          { refreshOnError: true },
         )
-        if (!ok) await refresh()
       }
 
       /**
@@ -1467,10 +1660,12 @@ window.__ModuleLoader__.load({
             message: runtime.t('stashDropMessage', { ref: stash.ref }),
             confirmLabel: runtime.t('stashDropConfirm'),
             tone: 'danger',
-            action: () => run(repo.path, 'stash-drop', async () => {
-              await call('stashDrop', { repo: repo.path, index: stash.index })
-              toast('success', runtime.t('stashDropped'))
-            }),
+            action: () => run(
+              repo.path,
+              'stash-drop',
+              () => call('stashDrop', { repo: repo.path, index: stash.index }),
+              runtime.t('stashDropped'),
+            ),
           },
         })
       }
@@ -1492,10 +1687,13 @@ window.__ModuleLoader__.load({
             message: all ? runtime.t('discardAllMessage', { repo: repo.name }) : runtime.t('discardMessage', { count: targets.length }),
             confirmLabel: runtime.t('confirmDiscard'),
             tone: 'danger',
-            action: () => run(repo.path, 'discard', async () => {
-              await call('discard', { repo: repo.path, paths: targets, staged: isStaged })
-              toast('success', runtime.t('discarded'))
-            }, undefined, { reloadDiff: true }),
+            action: () => run(
+              repo.path,
+              'discard',
+              () => call('discard', { repo: repo.path, paths: targets, staged: isStaged }),
+              runtime.t('discarded'),
+              { reloadDiff: true, optimistic: r => optimisticDiscard(r, targets, isStaged) },
+            ),
           },
         })
       }
@@ -1547,23 +1745,30 @@ window.__ModuleLoader__.load({
        */
       async function performCommit(repo, options) {
         const message = (pick(store.getState().draft, repo.path, '') ?? '').trim()
+        const willFollow = options.push === true || options.sync === true
         // 固定顺序：先提交；提交成功即清空输入框；随后才拉取/推送。
-        const committed = await run(repo.path, 'commit', () => call('commit', {
-          repo: repo.path,
-          message,
-          amend: options.amend === true,
-          stageAll: options.stageAll === true,
-        }), runtime.t('committed'))
+        const committed = await run(
+          repo.path,
+          'commit',
+          () => call('commit', {
+            repo: repo.path,
+            message,
+            amend: options.amend === true,
+            stageAll: options.stageAll === true,
+          }),
+          runtime.t('committed'),
+          willFollow ? { skipRefresh: true } : undefined,
+        )
         if (!committed) return
         setDraft(repo.path, '')
         if (options.push === true) {
-          await run(repo.path, 'push', () => call('push', { repo: repo.path }), runtime.t('pushed'))
+          await run(repo.path, 'push', () => call('push', { repo: repo.path }), runtime.t('pushed'), { refreshOnError: true })
           return
         }
         // 「提交和同步」：提交之后才拉取（rebase/autostash），拉取成功后才推送；
         // 拉取冲突时 sync 在宿主端已直接抛错，这里不会继续推送。
         if (options.sync === true) {
-          await run(repo.path, 'sync', () => call('sync', { repo: repo.path }), runtime.t('synced'))
+          await run(repo.path, 'sync', () => call('sync', { repo: repo.path }), runtime.t('synced'), { refreshOnError: true })
         }
       }
 
@@ -1603,10 +1808,12 @@ window.__ModuleLoader__.load({
             message: runtime.t('abortRebaseMessage'),
             confirmLabel: runtime.t('abortRebase'),
             tone: 'danger',
-            action: () => run(repo.path, 'rebase-abort', async () => {
-              await call('rebaseAbort', { repo: repo.path })
-              toast('success', runtime.t('rebaseAborted'))
-            }),
+            action: () => run(
+              repo.path,
+              'rebase-abort',
+              () => call('rebaseAbort', { repo: repo.path }),
+              runtime.t('rebaseAborted'),
+            ),
           },
         })
       }
@@ -1622,10 +1829,12 @@ window.__ModuleLoader__.load({
             message: runtime.t('abortMergeMessage'),
             confirmLabel: runtime.t('abortMerge'),
             tone: 'danger',
-            action: () => run(repo.path, 'merge-abort', async () => {
-              await call('mergeAbort', { repo: repo.path })
-              toast('success', runtime.t('mergeAborted'))
-            }),
+            action: () => run(
+              repo.path,
+              'merge-abort',
+              () => call('mergeAbort', { repo: repo.path }),
+              runtime.t('mergeAborted'),
+            ),
           },
         })
       }
@@ -1636,7 +1845,13 @@ window.__ModuleLoader__.load({
        */
       async function transport(repoPath, action) {
         const labels = { pull: 'pulled', push: 'pushed', sync: 'synced', fetch: 'fetched' }
-        await run(repoPath, action, () => call(action, { repo: repoPath }), runtime.t(labels[action]))
+        await run(
+          repoPath,
+          action,
+          () => call(action, { repo: repoPath }),
+          runtime.t(labels[action]),
+          action === 'pull' || action === 'sync' ? { refreshOnError: true } : undefined,
+        )
       }
 
       /**
@@ -2226,7 +2441,7 @@ window.__ModuleLoader__.load({
             result?.alreadyExists === true ? runtime.t('ignoreExists') : runtime.t('ignoreAdded', { pattern: result?.pattern ?? '' }),
           )
           if (result?.tracked === true) toast('error', runtime.t('ignoreTrackedWarning'))
-          await refresh()
+          await refreshRepo(dialog.repoPath)
         } catch (error) {
           toast('error', error instanceof Error ? error.message : String(error))
         }

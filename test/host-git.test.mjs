@@ -971,6 +971,31 @@ assert.match(undoUnavailable.message, /只有一条初始提交/)
   const grepResult = await operations.history({ repo: historyWork, limit: 30, includeMerges: true, query: 'topic commit' })
   assert.ok(grepResult.commits.some(c => c.subject.includes('topic commit')))
   assert.equal(grepResult.commits.every(c => c.subject.toLowerCase().includes('topic commit')), true)
+
+  // PERF: 单仓库增量 repoStatus 与干净仓库跳过 numstat / stash list
+  const cleanRepo = path.join(workspaceA, 'clean-perf')
+  await initRepository(cleanRepo)
+  recordedCommands.length = 0
+  const singleClean = await operations.repoStatus({ repo: cleanRepo })
+  assert.equal(singleClean.repository.path, cleanRepo)
+  assert.equal(singleClean.repository.total, 0)
+  assert.deepEqual(singleClean.repository.stashes, [])
+  assert.equal(
+    recordedCommands.some(args => args[0] === 'diff' && args.includes('--numstat')),
+    false,
+    '干净仓库不应执行 git diff --numstat',
+  )
+  assert.equal(
+    recordedCommands.some(args => args[0] === 'stash' && args[1] === 'list'),
+    false,
+    '无储藏文件的仓库不应执行 git stash list',
+  )
+  assert.equal(
+    recordedCommands.filter(args => args[0] === 'status').length,
+    1,
+    '单仓库 repoStatus 对干净仓库仅应拉起 1 次 git status',
+  )
+  await assert.rejects(() => operations.repoStatus({ repo: os.tmpdir() }), /不在任何已登记的工作区内/)
 }
 
 console.log('host-git.test.mjs 通过')

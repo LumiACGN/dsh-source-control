@@ -8,6 +8,7 @@
  */
 
 import fs from 'node:fs/promises'
+import path from 'node:path'
 
 import { mapLimit } from './concurrency.js'
 import { buildFileDiff } from './diff.js'
@@ -19,7 +20,7 @@ import { assertBranchName, readBranches, readCommitFileDiff, readCommitFiles, re
 import { annotateUntracked, readNumstat } from './numstat.js'
 import { applyPatch as runApplyPatch, buildHunkPatch, buildLinesPatch, splitDiff } from './patch.js'
 import { EDITOR_PREFERENCES } from './preferences.js'
-import { discoverRepositories, readMergeState, readRebaseState, readRepositoryStatus } from './repos.js'
+import { discoverRepositories, hasStashEntries, readMergeState, readRebaseState, readRepositoryStatus } from './repos.js'
 import { ScopeError } from './scope.js'
 import { readStashDiff, readStashList } from './stash.js'
 
@@ -260,6 +261,48 @@ export function createOperations({ ctx, git, scope, directories, preferences, ge
     throw new GitError(`${label}储藏失败：${result.summary}`, { code: 'stash-failed' })
   }
 
+  /**
+   * 读取单仓库完整状态（按需调用 numstat 与 stash list，避免对干净仓库拉起多余子进程）。
+   * @param {{ path: string, name: string, primary?: boolean, workspacePath?: string, workspaceTitle?: string, workspaceKind?: string }} repository 仓库描述。
+   * @returns {Promise<object>} 完整仓库状态。
+   */
+  async function readFullRepositoryStatus(repository) {
+    const [status, rebase, merge, hasStash] = await Promise.all([
+      readRepositoryStatus(git, repository),
+      readRebaseState(repository.path),
+      readMergeState(repository.path),
+      hasStashEntries(repository.path),
+    ])
+    const needStaged = status.staged.length > 0
+    const needUnstaged = status.changes.some(entry => entry.status !== 'U')
+    const needUntracked = status.changes.some(entry => entry.status === 'U')
+    const [numstat, stashes] = await Promise.all([
+      needStaged || needUnstaged
+        ? readNumstat(git, repository.path, { needUnstaged, needStaged })
+        : { unstaged: new Map(), staged: new Map() },
+      hasStash ? readStashList(git, repository.path) : [],
+      needUntracked ? annotateUntracked(status.changes, repository.path) : Promise.resolve(),
+    ])
+    for (const entry of status.staged) {
+      const counted = numstat.staged.get(entry.path) ?? (entry.origPath === '' ? undefined : numstat.staged.get(entry.origPath))
+      if (counted !== undefined) Object.assign(entry, counted)
+    }
+    for (const entry of status.changes) {
+      const counted = numstat.unstaged.get(entry.path)
+      if (counted !== undefined) Object.assign(entry, counted)
+    }
+    const conflicts = status.changes.filter(entry => entry.status === 'C').map(entry => entry.path)
+    return {
+      ...status,
+      ...(repository.workspacePath !== undefined ? { workspacePath: repository.workspacePath } : {}),
+      ...(repository.workspaceTitle !== undefined ? { workspaceTitle: repository.workspaceTitle } : {}),
+      ...(repository.workspaceKind !== undefined ? { workspaceKind: repository.workspaceKind } : {}),
+      rebase: { inProgress: rebase.inProgress, conflicts },
+      merge: { inProgress: merge.inProgress, conflicts },
+      stashes,
+    }
+  }
+
   return {
     /**
      * 面板初始化：扫描范围、默认视图、模型与限制。
@@ -324,33 +367,7 @@ export function createOperations({ ctx, git, scope, directories, preferences, ge
 
       const statuses = await mapLimit(repositories, limit, async repository => {
         try {
-          const [status, rebase, merge, stashes, numstat] = await Promise.all([
-            readRepositoryStatus(git, repository),
-            readRebaseState(repository.path),
-            readMergeState(repository.path),
-            readStashList(git, repository.path),
-            readNumstat(git, repository.path),
-          ])
-          // 行数统计来自一次 --numstat，避免逐文件跑 diff；未跟踪文件单独按体积上限统计。
-          for (const entry of status.staged) {
-            const counted = numstat.staged.get(entry.path) ?? (entry.origPath === '' ? undefined : numstat.staged.get(entry.origPath))
-            if (counted !== undefined) Object.assign(entry, counted)
-          }
-          for (const entry of status.changes) {
-            const counted = numstat.unstaged.get(entry.path)
-            if (counted !== undefined) Object.assign(entry, counted)
-          }
-          await annotateUntracked(status.changes, repository.path)
-          const conflicts = status.changes.filter(entry => entry.status === 'C').map(entry => entry.path)
-          return {
-            ...status,
-            workspacePath: repository.workspacePath,
-            workspaceTitle: repository.workspaceTitle,
-            workspaceKind: repository.workspaceKind,
-            rebase: { inProgress: rebase.inProgress, conflicts },
-            merge: { inProgress: merge.inProgress, conflicts },
-            stashes,
-          }
+          return await readFullRepositoryStatus(repository)
         } catch (error) {
           return {
             name: repository.name,
@@ -383,6 +400,21 @@ export function createOperations({ ctx, git, scope, directories, preferences, ge
         repositories: statuses,
         total: statuses.reduce((sum, item) => sum + (item.total ?? 0), 0),
       }
+    },
+
+    /**
+     * 增量读取单个仓库的完整状态（供单仓库写操作后快速刷新，避免全工作区重扫）。
+     * @param {{ repo?: unknown }} input 请求参数。
+     * @returns {Promise<{ repository: object }>} 单仓库状态。
+     */
+    async repoStatus(input) {
+      const repository = await locate(input)
+      const fullStatus = await readFullRepositoryStatus({
+        path: repository,
+        name: path.basename(repository) || repository,
+        primary: false,
+      })
+      return { repository: fullStatus }
     },
 
     /**
