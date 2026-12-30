@@ -236,6 +236,7 @@ export function createGitRunner(options = {}) {
           stdout += chunk.slice(0, Math.max(0, maxChars - stdout.length))
           truncated = true
           try { child.kill() } catch { /* 忽略 */ }
+          try { child.stdout.destroy(); child.stderr.destroy() } catch { /* 忽略 */ }
           finish({ ok: true, stdout, stderr, summary: '', truncated: true })
           return
         }

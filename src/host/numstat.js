@@ -20,19 +20,6 @@ const CHUNK_BYTES = 64 * 1024
 const BINARY_SAMPLE_BYTES = 8000
 
 /**
- * 判断前若干字节是否像二进制。
- * @param {Buffer} buffer 内容。
- * @returns {boolean} 是否二进制。
- */
-function looksBinary(buffer) {
-  const sample = buffer.subarray(0, Math.min(buffer.length, 8000))
-  for (const byte of sample) {
-    if (byte === 0) return true
-  }
-  return false
-}
-
-/**
  * 解析 `git diff --numstat -z` 输出。
  *
  * 普通记录形如 `<add>\t<del>\t<path>\0`；重命名记录为 `<add>\t<del>\t\0<old>\0<new>\0`。

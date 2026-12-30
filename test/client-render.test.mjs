@@ -1437,6 +1437,102 @@ routes.diff = originalDiffRoute
   controller.setPanelActive(true)
 }
 
+// v1.4.6 回归：boot 单例锁 / discard 路径+未跟踪+MM 告警 / 草稿独立订阅 / DiffRows 切文件 key
+{
+  const alphaV6 = () => controller.store.getState().repositories.find(repo => repo.name === 'alpha')
+
+  // 1. discard 弹窗列出具体目标路径、未跟踪提示与 MM 暂存侧警告
+  const baseRepo = alphaV6()
+  controller.discard(
+    {
+      ...baseRepo,
+      changes: [{ path: 'README.md', status: 'M' }, { path: 'temp.txt', status: 'U' }],
+      staged: [{ path: 'README.md', status: 'M' }],
+    },
+    ['README.md', 'temp.txt'],
+    false,
+  )
+  const discardMsg = controller.store.getState().confirm?.message ?? ''
+  assert.ok(discardMsg.includes('• README.md') && discardMsg.includes('• temp.txt'), 'discard 弹窗应列出具体目标路径')
+  assert.ok(discardMsg.includes('未跟踪文件') && discardMsg.includes('回收站'), '含未跟踪文件时应给出回收站/永久删除提示')
+  controller.closeConfirm()
+
+  controller.discard(
+    {
+      ...baseRepo,
+      changes: [{ path: 'README.md', status: 'M' }],
+      staged: [{ path: 'README.md', status: 'M' }],
+    },
+    ['README.md'],
+    true,
+  )
+  const mmMsg = controller.store.getState().confirm?.message ?? ''
+  assert.ok(mmMsg.includes('工作区还有未暂存修改'), 'MM 文件暂存侧丢弃应明确警告工作区修改将一并清除')
+  controller.closeConfirm()
+
+  // 2. 草稿输入走独立 draftStore：store 订阅器 0 次触发，且 store.getState().draft 同步兼容
+  let mainStoreEvents = 0
+  const unsubMain = controller.store.subscribe(() => { mainStoreEvents += 1 })
+  let draftStoreEvents = 0
+  const unsubDraft = controller.draftStore.subscribe(() => { draftStoreEvents += 1 })
+  controller.setDraft(baseRepo.path, 'feat: 零父级重渲染')
+  unsubMain()
+  unsubDraft()
+  assert.equal(mainStoreEvents, 0, '输入提交信息不得触发主 store 通知')
+  assert.equal(draftStoreEvents, 1, '输入提交信息应仅通知 draftStore')
+  assert.equal(controller.store.getState().draft[baseRepo.path], 'feat: 零父级重渲染', '主 store 快照仍应同步最新草稿')
+  controller.setDraft(baseRepo.path, '')
+
+  // 3. 两个 >400 行 Diff 文件切换时 DiffRows 必须拥有不同 key（触发 scrollTop/viewport 重置）
+  const origDiffRouteV6 = routes.diff
+  const makeBigDiff = name => ({
+    path: name,
+    staged: false,
+    binary: false,
+    truncated: false,
+    patchable: true,
+    text: `diff --git a/${name} b/${name}\n@@ -0,0 +1,450 @@\n${Array.from({ length: 450 }, (_, i) => `+${name}-${i}`).join('\n')}\n`,
+    added: 450,
+    removed: 0,
+  })
+  const findDiffRowsKey = tree => {
+    let found = null
+    walk(tree, item => {
+      if (found === null && item?.type?.name === 'DiffRows') found = item.props?.key ?? null
+    })
+    return found
+  }
+  routes.diff = makeBigDiff('file-a.js')
+  await controller.openDiff(alphaV6(), 'file-a.js', false)
+  await new Promise(resolve => setTimeout(resolve, 15))
+  const keyA = findDiffRowsKey(main.Component({ ...face }))
+  routes.diff = makeBigDiff('file-b.js')
+  await controller.openDiff(alphaV6(), 'file-b.js', false)
+  await new Promise(resolve => setTimeout(resolve, 15))
+  const keyB = findDiffRowsKey(main.Component({ ...face }))
+  assert.ok(keyA !== null && keyB !== null && keyA !== keyB, `切换大 Diff 文件时 DiffRows key 必须变化（${keyA} vs ${keyB}）`)
+  routes.diff = origDiffRouteV6
+
+  // 4. 并发调用 boot() 只发出 1 次 bootstrap 请求
+  const freshRegs = []
+  const freshCtx = {
+    effect(cb) { cb(); return () => {} },
+    get() { return undefined },
+    locale: fakeCtx.locale,
+    slots: {
+      inject(_key, cb) { cb(); return () => {} },
+      register(options, Component) { freshRegs.push({ options, Component }); return () => {} },
+    },
+  }
+  plugin.apply(freshCtx)
+  const freshController = freshRegs.find(item => item.options.name === 'main').options.inject().sourceControl
+  calls.length = 0
+  await Promise.all([freshController.boot(), freshController.boot()])
+  const bootstrapCount = calls.filter(entry => entry.action === 'bootstrap').length
+  assert.equal(bootstrapCount, 1, `并发 boot() 应合并为 1 次 bootstrap（实际 ${bootstrapCount}）`)
+  freshController.dispose()
+}
+
 controller.dispose()
 console.log('client-render.test.mjs 通过')
 } finally {

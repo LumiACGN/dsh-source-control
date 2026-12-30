@@ -1051,6 +1051,121 @@ assert.match(undoUnavailable.message, /只有一条初始提交/)
     false,
     'operations.history 不应触发 git status',
   )
+
+  // SEC v1.4.6: scope.resolveRepositoryPath 拦截 ././.git、././、嵌套 .git、.git.，放行合法 ..env
+  await assert.rejects(() => scope.resolveRepositoryPath(repoA, '././.git/config'), /git/i)
+  await assert.rejects(() => scope.resolveRepositoryPath(repoA, '././'), /非法|超出/)
+  await assert.rejects(() => scope.resolveRepositoryPath(repoA, 'sub/.git/HEAD'), /git/i)
+  await assert.rejects(() => scope.resolveRepositoryPath(repoA, '.git./config'), /git/i)
+  const dotDotFile = await scope.resolveRepositoryPath(repoA, '..env')
+  assert.equal(dotDotFile.relative, '..env', '合法文件名 ..env 不应被误判为越界')
+
+  // SEC v1.4.6: 多行含引号/反引号/$() 提交信息通过 stdin (-F -) 原样落库
+  const msgRepo = path.join(workspaceA, 'msg-stdin-v146')
+  await initRepository(msgRepo)
+  await fsp.writeFile(path.join(msgRepo, 'note.txt'), 'line 1\n', 'utf8')
+  await operations.stage({ repo: msgRepo, paths: ['note.txt'] })
+  const trickyMsg = 'feat: 标题 "quoted" `tick` $(echo NO)\n\n第二行明细：中文 & \'single\''
+  await operations.commit({ repo: msgRepo, message: trickyMsg })
+  const savedMsg = (await git(msgRepo, ['log', '-1', '--pretty=%B'])).trim()
+  assert.equal(savedMsg, trickyMsg, '多行含特殊字符提交信息应经 -F - 原样写入')
+
+  // SEC v1.4.6: checkout 拒绝前导 - 分支名
+  await assert.rejects(() => operations.checkout({ repo: msgRepo, branch: '--force' }), /非法/)
+  await assert.rejects(() => operations.checkout({ repo: msgRepo, branch: '-f' }), /非法/)
+
+  // PATCH v1.4.6: diff.context != 3 下 applyPatch 仍固定 --unified=3 正常暂存
+  const ctxRepo = path.join(workspaceA, 'ctx5-v146')
+  await initRepository(ctxRepo)
+  await git(ctxRepo, ['config', 'diff.context', '5'])
+  const ctxLines = Array.from({ length: 15 }, (_, i) => `row-${i + 1}`)
+  await fsp.writeFile(path.join(ctxRepo, 'ctx.txt'), `${ctxLines.join('\n')}\n`, 'utf8')
+  await git(ctxRepo, ['add', 'ctx.txt'])
+  await git(ctxRepo, ['commit', '-q', '-m', 'add ctx'])
+  ctxLines[7] = 'row-8-edited'
+  await fsp.writeFile(path.join(ctxRepo, 'ctx.txt'), `${ctxLines.join('\n')}\n`, 'utf8')
+  const ctxDiff = await operations.diff({ repo: ctxRepo, path: 'ctx.txt', staged: false })
+  const ctxHeader = ctxDiff.text.split('\n').find(line => line.startsWith('@@'))
+  assert.ok(ctxHeader, 'diff 应返回 hunk 头')
+  await operations.applyPatch({ repo: ctxRepo, path: 'ctx.txt', staged: false, hunkIndex: 0, hunkHeader: ctxHeader, action: 'stage' })
+  const ctxStatus = await readRepositoryStatus(gitRunner, { path: ctxRepo, name: 'ctx5-v146', primary: false })
+  assert.equal(ctxStatus.staged.some(e => e.path === 'ctx.txt'), true, 'diff.context=5 下仍应成功按块暂存')
+
+  // PATCH v1.4.6: 无尾换行文件（\ No newline at end of file）仅选单行暂存不报 corrupt patch
+  const noEolRepo = path.join(workspaceA, 'no-eol-v146')
+  await initRepository(noEolRepo)
+  await fsp.writeFile(path.join(noEolRepo, 'noeol.txt'), 'a\nb\nc', 'utf8')
+  await git(noEolRepo, ['add', 'noeol.txt'])
+  await git(noEolRepo, ['commit', '-q', '-m', 'add noeol'])
+  await fsp.writeFile(path.join(noEolRepo, 'noeol.txt'), 'a\nb-mod\nc-mod', 'utf8')
+  const noEolDiff = await operations.diff({ repo: noEolRepo, path: 'noeol.txt', staged: false })
+  const noEolParsed = splitDiff(noEolDiff.text)
+  const firstAddIdx = noEolParsed.hunks[0].lines.findIndex(line => line.startsWith('+') && line.includes('b-mod'))
+  assert.ok(firstAddIdx >= 0)
+  await operations.applyPatch({
+    repo: noEolRepo,
+    path: 'noeol.txt',
+    staged: false,
+    hunkIndex: 0,
+    hunkHeader: noEolParsed.hunks[0].header,
+    lines: [firstAddIdx],
+    action: 'stage',
+  })
+  const noEolStaged = await git(noEolRepo, ['diff', '--cached', '--', 'noeol.txt'])
+  assert.ok(noEolStaged.includes('b-mod'), '无尾换行文件应成功暂存选中行（不报 corrupt patch）')
+  assert.equal(noEolStaged.includes('c-mod'), false, '未选中的 c-mod 不应被暂存')
+
+  // PATCH v1.4.6: 已暂存新建文件（new file mode）按行取消暂存部分行
+  const newFileRepo = path.join(workspaceA, 'new-file-partial-v146')
+  await initRepository(newFileRepo)
+  await fsp.writeFile(path.join(newFileRepo, 'brandnew.txt'), 'one\ntwo\nthree\n', 'utf8')
+  await operations.stage({ repo: newFileRepo, paths: ['brandnew.txt'] })
+  const nfDiff = await operations.diff({ repo: newFileRepo, path: 'brandnew.txt', staged: true })
+  const nfParsed = splitDiff(nfDiff.text)
+  const twoIdx = nfParsed.hunks[0].lines.findIndex(line => line === '+two')
+  assert.ok(twoIdx >= 0)
+  await operations.applyPatch({
+    repo: newFileRepo,
+    path: 'brandnew.txt',
+    staged: true,
+    hunkIndex: 0,
+    hunkHeader: nfParsed.hunks[0].header,
+    lines: [twoIdx],
+    action: 'unstage',
+  })
+  const nfStagedContent = await git(newFileRepo, ['show', ':brandnew.txt'])
+  assert.equal(nfStagedContent, 'one\nthree\n', '新建文件按行取消暂存应仅移除选中行')
+
+  // SYNC v1.4.6: 本地新建无上游分支执行 sync 自动跳过 pull 并 --set-upstream 推送
+  const newBranchRepo = path.join(workspaceA, 'no-upstream-sync-v146')
+  await git(root, ['clone', '-q', originBare, newBranchRepo])
+  await configureRepository(newBranchRepo)
+  await git(newBranchRepo, ['checkout', '-q', '-b', 'feat/no-upstream'])
+  await fsp.writeFile(path.join(newBranchRepo, 'fresh.txt'), 'hello\n', 'utf8')
+  await operations.stage({ repo: newBranchRepo, paths: ['fresh.txt'] })
+  await operations.commit({ repo: newBranchRepo, message: 'feat: fresh branch' })
+  await operations.sync({ repo: newBranchRepo })
+  const trackedUpstream = (await git(newBranchRepo, ['rev-parse', '--abbrev-ref', '@{u}'])).trim()
+  assert.equal(trackedUpstream, 'origin/feat/no-upstream', '无上游新分支 sync 后应自动建立跟踪')
+
+  // EDITOR v1.4.6: 前序 PATH 上的假 code.cmd（无 Code.exe）不得遮蔽后序真实 VS Code
+  if (process.platform === 'win32') {
+    const fakeCursorBin = path.join(root, 'cursor-shim', 'resources', 'app', 'bin')
+    const realCodeRoot = path.join(root, 'real-vscode')
+    const realCodeBin = path.join(realCodeRoot, 'bin')
+    await fsp.mkdir(fakeCursorBin, { recursive: true })
+    await fsp.mkdir(realCodeBin, { recursive: true })
+    await fsp.writeFile(path.join(fakeCursorBin, 'code.cmd'), '@echo off\r\n', 'utf8')
+    await fsp.writeFile(path.join(realCodeBin, 'code.cmd'), '@echo off\r\n', 'utf8')
+    await fsp.writeFile(path.join(realCodeRoot, 'Code.exe'), '', 'utf8')
+    const multiPathEnv = { PATH: `${fakeCursorBin}${path.delimiter}${realCodeBin}` }
+    const detectedMulti = await detect(multiPathEnv)
+    assert.equal(
+      detectedMulti.vscode?.toLowerCase(),
+      path.join(realCodeRoot, 'Code.exe').toLowerCase(),
+      '前序假 code.cmd 不应遮蔽后序真实 VS Code',
+    )
+  }
 }
 
 console.log('host-git.test.mjs 通过')

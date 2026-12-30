@@ -31,7 +31,7 @@ export class ScopeError extends Error {
 function isInside(root, target) {
   const relative = path.relative(root, target)
   if (relative === '') return true
-  return !relative.startsWith('..') && !path.isAbsolute(relative)
+  return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)
 }
 
 /**
@@ -92,14 +92,26 @@ export function createRepositoryScope(ctx, directories) {
     if (typeof input !== 'string' || input.length === 0) throw new ScopeError('缺少文件路径', 'path-required')
     if (input.includes('\0')) throw new ScopeError('文件路径非法', 'path-invalid')
     if (path.isAbsolute(input)) throw new ScopeError('文件路径必须是仓库内相对路径', 'path-invalid')
-    const normalized = input.replace(/\\/g, '/').replace(/^\.\//, '')
-    if (/^[a-zA-Z]:/.test(normalized)) throw new ScopeError('文件路径不能包含驱动器前缀', 'path-invalid')
-    if (normalized === '' || normalized === '.') throw new ScopeError('文件路径非法', 'path-invalid')
+    const raw = input.replace(/\\/g, '/')
+    if (/^[a-zA-Z]:/.test(raw)) throw new ScopeError('文件路径不能包含驱动器前缀', 'path-invalid')
+    if (raw.startsWith('/')) throw new ScopeError('文件路径必须是仓库内相对路径', 'path-invalid')
+    if (raw.split('/').some(segment => segment === '..')) throw new ScopeError('文件路径不允许包含上级目录', 'path-out-of-scope')
+    const normalized = path.posix.normalize(raw).replace(/\/+$/, '')
+    if (normalized === '' || normalized === '.' || normalized === '..' || normalized.startsWith('../')) {
+      throw new ScopeError('文件路径非法', 'path-invalid')
+    }
     const segments = normalized.split('/')
-    if (segments.some(segment => segment === '..')) throw new ScopeError('文件路径不允许包含上级目录', 'path-out-of-scope')
-    if (segments[0].toLowerCase() === '.git') throw new ScopeError('不允许直接操作 .git 内部文件', 'git-internal-path')
+    if (segments.some(segment => segment === '' || segment === '.' || segment === '..')) {
+      throw new ScopeError('文件路径非法', 'path-invalid')
+    }
+    if (segments.some(segment => segment.replace(/[. ]+$/g, '').toLowerCase() === '.git')) {
+      throw new ScopeError('不允许直接操作 .git 内部文件', 'git-internal-path')
+    }
     const absolute = path.resolve(repositoryRoot, normalized)
-    if (!isInside(repositoryRoot, absolute)) throw new ScopeError('文件路径超出仓库范围', 'path-out-of-scope')
+    const relativeToRoot = path.relative(repositoryRoot, absolute)
+    if (relativeToRoot === '' || !isInside(repositoryRoot, absolute)) {
+      throw new ScopeError('文件路径超出仓库范围', 'path-out-of-scope')
+    }
 
     // 检查目标本身是否为悬空符号链接（指向仓库外部的未创建目标同样应拦截）
     const linkStats = await fs.lstat(absolute).catch(() => null)

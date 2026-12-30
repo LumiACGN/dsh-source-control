@@ -13,7 +13,7 @@ import path from 'node:path'
 import { mapLimit } from './concurrency.js'
 import { buildFileDiff } from './diff.js'
 import { createDesktopBridge } from './desktop.js'
-import { addIgnoreRule, detectEditors, openInEditor } from './external.js'
+import { addIgnoreRule, detectEditors, openInEditor, trashPath } from './external.js'
 import { GitError } from './git.js'
 import { ALL_SCOPES, pathKey } from './directories.js'
 import { assertBranchName, readBranches, readCommitFileDiff, readCommitFiles, readHistory } from './history.js'
@@ -107,10 +107,10 @@ export function createOperations({ ctx, git, scope, directories, preferences, ge
     const names = remotes.ok ? remotes.stdout.split(/\r?\n/).map(line => line.trim()).filter(Boolean) : []
     const remote = names.includes('origin') ? 'origin' : names[0]
     const branch = status.branch
-    if (remote === undefined || branch === '—' || branch === 'HEAD') {
+    if (remote === undefined || branch === '—' || branch === 'HEAD' || remote.startsWith('-') || branch.startsWith('-')) {
       throw new GitError(direct.summary === '' ? '推送失败' : `推送失败：${direct.summary}`, { code: 'push-failed', summary: direct.summary })
     }
-    const retry = await git.safe(repository, ['push', '--set-upstream', remote, branch], { timeoutMs: 300_000 })
+    const retry = await git.safe(repository, ['push', '--set-upstream', '--', remote, `refs/heads/${branch}`], { timeoutMs: 300_000 })
     if (!retry.ok) {
       const summary = retry.summary || direct.summary
       throw new GitError(summary === '' ? '推送失败' : `推送失败：${summary}`, { code: 'push-failed', summary })
@@ -185,7 +185,10 @@ export function createOperations({ ctx, git, scope, directories, preferences, ge
     const args = strategy === 'merge'
       ? ['pull', '--no-rebase', '--autostash']
       : ['pull', '--rebase', '--autostash']
-    const result = await git.safe(repository, args, { timeoutMs: 300_000 })
+    let result = await git.safe(repository, args, { timeoutMs: 300_000 })
+    if (!result.ok && strategy === 'merge' && /unknown option.*autostash/i.test(result.stderr ?? '')) {
+      result = await git.safe(repository, ['pull', '--no-rebase'], { timeoutMs: 300_000 })
+    }
     if (result.ok) return { strategy, output: result.stdout.trim() }
     const rebase = await readRebaseState(repository)
     if (rebase.inProgress) {
@@ -518,6 +521,7 @@ export function createOperations({ ctx, git, scope, directories, preferences, ge
           ...(reverseView ? ['--cached'] : []),
           '--no-color',
           '--no-ext-diff',
+          '--unified=3',
           '--',
           file.relative,
         ])
@@ -726,6 +730,31 @@ export function createOperations({ ctx, git, scope, directories, preferences, ge
         const discardStagedRequested = input.staged === true
         const discarded = []
 
+        /**
+         * 清理未跟踪 / 新建文件：严禁操作仓库根目录；优先尝试系统回收站，不可用时回退 git clean -fd。
+         * @param {{ absolute: string, relative: string }} target 目标文件。
+         * @param {boolean} allowForceFallback 是否在 clean 失败时回退 fs.rm。
+         */
+        const removeUntrackedTarget = async (target, allowForceFallback) => {
+          if (pathKey(target.absolute) === pathKey(repository)) {
+            throw new ScopeError('拒绝删除仓库根目录', 'path-out-of-scope')
+          }
+          const trashed = await trashPath(target.absolute)
+          if (trashed.ok) return
+          const cleaned = await git.safe(repository, ['clean', '-fd', '--', target.relative])
+          if (cleaned.ok) return
+          const stillExists = await fs.lstat(target.absolute).then(() => true, () => false)
+          if (!stillExists) return
+          if (allowForceFallback) {
+            await fs.rm(target.absolute, { recursive: true, force: true }).catch(() => {})
+            return
+          }
+          throw new GitError(
+            cleaned.summary === '' ? '清理未跟踪文件失败' : `清理未跟踪文件失败：${cleaned.summary}`,
+            { code: 'git-failed', summary: cleaned.summary },
+          )
+        }
+
         for (const file of files) {
           const stagedEntry = stagedByPath.get(file.relative)
           const changesEntry = changesByPath.get(file.relative)
@@ -733,7 +762,7 @@ export function createOperations({ ctx, git, scope, directories, preferences, ge
           if (!discardStagedRequested && changesEntry !== undefined) {
             // 仅丢弃工作区更改：不动暂存区（保护 MM 文件的暂存内容）。
             if (changesEntry.status === 'U') {
-              await git.run(repository, ['clean', '-fd', '--', file.relative], { fallbackMessage: '清理未跟踪文件失败' })
+              await removeUntrackedTarget(file, false)
             } else {
               await restoreWorktree(repository, file.relative)
             }
@@ -744,17 +773,16 @@ export function createOperations({ ctx, git, scope, directories, preferences, ge
           // 丢弃暂存区更改，或该文件仅存在于暂存区。
           if (stagedEntry?.status === 'A') {
             await git.run(repository, ['rm', '-f', '--cached', '--', file.relative], { fallbackMessage: '取消暂存失败' })
-            const cleaned = await git.safe(repository, ['clean', '-fd', '--', file.relative])
-            if (!cleaned.ok) await fs.rm(file.absolute, { recursive: true, force: true }).catch(() => {})
+            await removeUntrackedTarget(file, true)
             discarded.push(file.relative)
             continue
           }
 
           if (stagedEntry?.status === 'R' && typeof stagedEntry.origPath === 'string' && stagedEntry.origPath !== '') {
-            await unstagePaths(repository, [file.relative, stagedEntry.origPath])
-            if (repoHasHead) await restoreWorktree(repository, stagedEntry.origPath)
-            const cleaned = await git.safe(repository, ['clean', '-fd', '--', file.relative])
-            if (!cleaned.ok) await fs.rm(file.absolute, { recursive: true, force: true }).catch(() => {})
+            const origFile = await scope.resolveRepositoryPath(repository, stagedEntry.origPath)
+            await unstagePaths(repository, [file.relative, origFile.relative])
+            if (repoHasHead) await restoreWorktree(repository, origFile.relative)
+            await removeUntrackedTarget(file, true)
             discarded.push(file.relative)
             continue
           }
@@ -763,7 +791,7 @@ export function createOperations({ ctx, git, scope, directories, preferences, ge
             await unstagePaths(repository, [file.relative])
           }
           if (changesEntry?.status === 'U' || !repoHasHead) {
-            await git.run(repository, ['clean', '-fd', '--', file.relative], { fallbackMessage: '清理未跟踪文件失败' })
+            await removeUntrackedTarget(file, false)
           } else {
             await restoreWorktree(repository, file.relative)
           }
@@ -784,9 +812,15 @@ export function createOperations({ ctx, git, scope, directories, preferences, ge
         const message = typeof input.message === 'string' ? input.message.trim() : ''
         if (message === '') throw new ScopeError('提交信息不能为空', 'message-required')
         if (input.stageAll === true) await git.run(repository, ['add', '-A'], { fallbackMessage: '暂存全部失败' })
-        const args = input.amend === true ? ['commit', '--amend', '-m', message] : ['commit', '-m', message]
-        const output = await git.run(repository, args, { timeoutMs: 180_000, fallbackMessage: '提交失败' })
-        return { output: output.trim() }
+        const args = input.amend === true ? ['commit', '--amend', '-F', '-'] : ['commit', '-F', '-']
+        const result = await git.applyInput(repository, args, message, { timeoutMs: 180_000 })
+        if (!result.ok) {
+          throw new GitError(
+            result.summary === '' ? '提交失败' : `提交失败：${result.summary}`,
+            { code: 'git-failed', args, stdout: result.stdout, stderr: result.stderr, summary: result.summary },
+          )
+        }
+        return { output: result.stdout.trim() }
       })
     },
 
@@ -834,6 +868,11 @@ export function createOperations({ ctx, git, scope, directories, preferences, ge
     async sync(input) {
       const repository = await locate(input)
       return withRepoLock(repository, async () => {
+        const upstream = await git.safe(repository, ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'])
+        if (!upstream.ok) {
+          const pushOutput = await pushOnce(repository)
+          return { strategy: await preferences.getPullStrategy(), output: pushOutput }
+        }
         const pulled = await pullOnce(repository)
         const pushOutput = await pushOnce(repository)
         return { strategy: pulled.strategy, output: `${pulled.output}\n${pushOutput}`.trim() }
@@ -945,18 +984,28 @@ export function createOperations({ ctx, git, scope, directories, preferences, ge
         if (rebase.inProgress) throw new GitError('仓库正在变基中，请先完成或中止变基再切换分支', { code: 'rebase-in-progress' })
         const branch = typeof input.branch === 'string' ? input.branch.trim() : ''
         if (branch === '') throw new ScopeError('缺少分支名', 'branch-required')
+        if (branch.startsWith('-') || branch.includes('..') || branch.includes('@{') || /[\s\x00-\x1f\x7f]/u.test(branch)) {
+          throw new ScopeError('分支名格式非法', 'branch-invalid')
+        }
         const isRemote = input.remote === true
 
         if (isRemote) {
           const remoteRef = await git.safe(repository, ['show-ref', '--verify', '--quiet', `refs/remotes/${branch}`])
           if (!remoteRef.ok) throw new ScopeError('远程分支不存在', 'branch-not-found')
           const shortName = branch.includes('/') ? branch.slice(branch.indexOf('/') + 1) : branch
+          if (shortName === '' || shortName.startsWith('-')) {
+            throw new ScopeError('分支名格式非法', 'branch-invalid')
+          }
           const localRef = await git.safe(repository, ['show-ref', '--verify', '--quiet', `refs/heads/${shortName}`])
           if (localRef.ok) {
             // 本地已有同名分支：直接切过去，不覆盖、不强制。
             return switchTo(repository, shortName)
           }
-          const tracked = await git.safe(repository, ['checkout', '--track', branch])
+          const fullRemoteRef = `refs/remotes/${branch}`
+          let tracked = await git.safe(repository, ['switch', '-c', shortName, '--track', fullRemoteRef])
+          if (!tracked.ok) {
+            tracked = await git.safe(repository, ['checkout', '-b', shortName, '--track', fullRemoteRef])
+          }
           if (tracked.ok) return { branch: shortName, tracking: branch, output: tracked.stdout.trim() }
           throw checkoutFailure(tracked)
         }

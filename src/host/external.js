@@ -94,8 +94,21 @@ function launch(command, args, options = {}) {
       resolve({ ok: false, reason: error instanceof Error ? error.message : String(error) })
       return
     }
+    const STDERR_CAP = 16 * 1024
+    let stderrBytes = 0
     child.stderr?.setEncoding('utf8')
-    child.stderr?.on('data', (chunk) => { stderr += chunk })
+    child.stderr?.on('data', (chunk) => {
+      if (stderrBytes >= STDERR_CAP) return
+      const bytes = Buffer.byteLength(chunk, 'utf8')
+      if (stderrBytes + bytes > STDERR_CAP) {
+        const room = STDERR_CAP - stderrBytes
+        stderr += Buffer.from(chunk, 'utf8').subarray(0, room).toString('utf8')
+        stderrBytes = STDERR_CAP
+        return
+      }
+      stderrBytes += bytes
+      stderr += chunk
+    })
     child.on('error', (error) => finish({ ok: false, reason: error.message }))
     child.on('exit', (code) => {
       if (options.ignoreExitCode === true) {
@@ -148,22 +161,29 @@ async function isExecutableFile(candidate) {
 }
 
 /**
- * 在 PATH 上找编辑器的启动器（Windows 是 `.cmd`，类 Unix 是脚本或软链）。
+ * 在 PATH 上找出所有匹配的编辑器启动器（避免排在前面的 Cursor `code.cmd` 遮蔽真正的 VS Code）。
  * @param {string} id 编辑器 id。
  * @param {NodeJS.ProcessEnv} env 环境变量。
- * @returns {Promise<string | null>} 找到的路径。
+ * @returns {Promise<string[]>} 匹配的启动器路径列表。
  */
-async function findOnPath(id, env) {
+async function findAllOnPath(id, env) {
   const entries = String(env.PATH ?? env.Path ?? '').split(path.delimiter).filter(entry => entry !== '')
   const suffixes = process.platform === 'win32' ? ['.cmd', '.exe', ''] : ['']
   const launcher = EDITOR_INFO[id].launcher
+  const matches = []
+  const seen = new Set()
   for (const directory of entries) {
     for (const suffix of suffixes) {
       const candidate = path.join(directory, `${launcher}${suffix}`)
-      if (await isExecutableFile(candidate)) return candidate
+      const key = process.platform === 'win32' ? candidate.toLowerCase() : candidate
+      if (seen.has(key)) continue
+      if (await isExecutableFile(candidate)) {
+        seen.add(key)
+        matches.push(candidate)
+      }
     }
   }
-  return null
+  return matches
 }
 
 /**
@@ -200,11 +220,20 @@ async function resolveEditor(id, env) {
   for (const candidate of editorCandidates(id, env)) {
     if (await isExecutableFile(candidate)) return candidate
   }
-  const shim = await findOnPath(id, env)
-  if (shim === null) return null
-  if (process.platform !== 'win32') return shim
-  // Windows 上只认真实 exe：从 .cmd 向上找，找不到就不冒险走 cmd 拼命令。
-  return executableNearShim(shim, EDITOR_INFO[id].exe)
+  const shims = await findAllOnPath(id, env)
+  for (const shim of shims) {
+    if (process.platform === 'win32') {
+      // Windows 上只认真实 exe：从 .cmd 向上找，找不到就继续检查下一个 PATH 候选。
+      const realExe = await executableNearShim(shim, EDITOR_INFO[id].exe)
+      if (realExe !== null) return realExe
+      continue
+    }
+    const target = await fs.realpath(shim).catch(() => shim)
+    // 防止类 Unix 下 Cursor 提供的 `code` 软链劫持 VS Code 探测。
+    if (id === 'vscode' && target.toLowerCase().includes('cursor')) continue
+    return shim
+  }
+  return null
 }
 
 /** 编辑器探测结果缓存（60s TTL，仅用于默认 process.env，避免每次打开文件重扫 PATH）。 */
@@ -237,9 +266,10 @@ async function electronShell() {
   if (process.versions.electron === undefined) return null
   // 只有 Electron 主进程里 shell 才真正生效；utility / renderer 进程里调用会静默无效。
   if (process.type !== undefined && process.type !== 'browser') return null
+  const hasShell = mod => typeof mod?.shell?.showItemInFolder === 'function' || typeof mod?.shell?.trashItem === 'function'
   try {
     const module = await import('electron')
-    if (typeof module?.shell?.showItemInFolder === 'function') return module.shell
+    if (hasShell(module)) return module.shell
   } catch {
     // 继续用 createRequire 兜底。
   }
@@ -247,11 +277,29 @@ async function electronShell() {
     const { createRequire } = await import('node:module')
     const require = createRequire(import.meta.url)
     const module = require('electron')
-    if (typeof module?.shell?.showItemInFolder === 'function') return module.shell
+    if (hasShell(module)) return module.shell
   } catch {
     // 没有可用的 Electron shell。
   }
   return null
+}
+
+/**
+ * 尝试将文件或目录移入操作系统回收站（仅在 Electron 主进程原生可用，零额外子进程）。
+ * @param {string} absolutePath 绝对路径。
+ * @returns {Promise<{ ok: boolean, via: 'trash' | 'none' }>} 是否已移入回收站。
+ */
+export async function trashPath(absolutePath) {
+  const shell = await electronShell()
+  if (shell === null || typeof shell.trashItem !== 'function') {
+    return { ok: false, via: 'none' }
+  }
+  try {
+    await shell.trashItem(absolutePath)
+    return { ok: true, via: 'trash' }
+  } catch {
+    return { ok: false, via: 'none' }
+  }
 }
 
 /**

@@ -201,6 +201,9 @@ window.__ModuleLoader__.load({
         discardTitle: 'Discard changes?',
         discardMessage: 'Local changes to {count} file(s) will be lost permanently. Continue?',
         discardAllMessage: 'All local changes in "{repo}", including untracked files, will be lost permanently. Continue?',
+        discardTargetsMore: '… and {count} more file(s)',
+        discardUntrackedNote: 'Includes {count} untracked file(s) (sent to Trash when supported; otherwise removed permanently).',
+        discardMmStagedWarning: 'Note: selected staged file(s) also have unstaged working-tree edits, which will be discarded too.',
         cancel: 'Cancel',
         confirmDiscard: 'Discard',
         stageAllAndCommit: 'Stage all and commit',
@@ -414,6 +417,9 @@ window.__ModuleLoader__.load({
         discardTitle: '确认丢弃更改？',
         discardMessage: '将丢弃 {count} 个文件的本地改动，且无法恢复。是否继续？',
         discardAllMessage: '将丢弃「{repo}」中全部本地改动（含未跟踪文件），且无法恢复。是否继续？',
+        discardTargetsMore: '… 等共 {count} 个文件',
+        discardUntrackedNote: '包含 {count} 个未跟踪文件（支持时优先移入系统回收站，否则永久删除）。',
+        discardMmStagedWarning: '注意：所选已暂存文件在工作区还有未暂存修改，丢弃时将一并清除。',
         cancel: '取消',
         confirmDiscard: '确认丢弃',
         stageAllAndCommit: '暂存全部更改并提交',
@@ -611,6 +617,13 @@ window.__ModuleLoader__.load({
         setState(patch) {
           state = { ...state, ...(typeof patch === 'function' ? patch(state) : patch) }
           for (const listener of listeners) listener()
+        },
+        /**
+         * 仅更新内部快照而不通知订阅者（配合独立 draftStore 保持 store.getState().draft 兼容）。
+         * @param {Record<string, any> | ((previous: Record<string, any>) => Record<string, any>)} patch 变更。
+         */
+        setSilent(patch) {
+          state = { ...state, ...(typeof patch === 'function' ? patch(state) : patch) }
         },
         /**
          * @param {() => void} listener 监听器。
@@ -926,10 +939,12 @@ window.__ModuleLoader__.load({
         toasts: [],
         leftWidth: Number.isFinite(storedWidth) && storedWidth >= LEFT_MIN && storedWidth <= LEFT_MAX ? storedWidth : LEFT_DEFAULT,
       })
+      const draftStore = createStore({})
       const timers = new Set()
       let pollTimer = null
       let visibilityHandler = null
       let focusHandler = null
+      let bootPromise = null
       let panelActive = false
       let needsFullHydrate = false
       let lastFullRefreshAt = 0
@@ -1083,32 +1098,38 @@ window.__ModuleLoader__.load({
         return null
       }
 
-      /** 初始化：读取扫描范围并做首次扫描。 */
+      /** 初始化：读取扫描范围并做首次扫描（并发调用合并为单例）。 */
       async function boot() {
         if (store.getState().booted) return
-        store.setState({ loading: true })
-        try {
-          const data = await call('bootstrap')
-          store.setState({
-            booted: true,
-            loading: false,
-            error: null,
-            scopes: Array.isArray(data?.scopes) ? data.scopes : [],
-            scope: typeof data?.defaultScope === 'string' ? data.defaultScope : 'all',
-            pullStrategy: data?.pullStrategy === 'merge' ? 'merge' : 'rebase',
-            editor: typeof data?.editor === 'string' ? data.editor : 'auto',
-            editors: data?.editors !== null && typeof data?.editors === 'object' ? data.editors : {},
-            // 宿主是否提供 DSH 官方的桌面打开服务（定位/打开方式优先走它）。
-            desktopService: data?.desktop === true,
-            hasModel: data?.hasModel === true,
-            pollMs: typeof data?.limits?.pollIntervalMs === 'number' ? data.limits.pollIntervalMs : 20_000,
-            storePath: typeof data?.store === 'string' ? data.store : '',
-          })
-          await refresh({ summaryOnly: !panelActive })
-          startPolling()
-        } catch (error) {
-          store.setState({ loading: false, error: error instanceof Error ? error.message : String(error) })
-        }
+        if (bootPromise !== null) return bootPromise
+        bootPromise = (async () => {
+          store.setState({ loading: true })
+          try {
+            const data = await call('bootstrap')
+            store.setState({
+              booted: true,
+              loading: false,
+              error: null,
+              scopes: Array.isArray(data?.scopes) ? data.scopes : [],
+              scope: typeof data?.defaultScope === 'string' ? data.defaultScope : 'all',
+              pullStrategy: data?.pullStrategy === 'merge' ? 'merge' : 'rebase',
+              editor: typeof data?.editor === 'string' ? data.editor : 'auto',
+              editors: data?.editors !== null && typeof data?.editors === 'object' ? data.editors : {},
+              // 宿主是否提供 DSH 官方的桌面打开服务（定位/打开方式优先走它）。
+              desktopService: data?.desktop === true,
+              hasModel: data?.hasModel === true,
+              pollMs: typeof data?.limits?.pollIntervalMs === 'number' ? data.limits.pollIntervalMs : 20_000,
+              storePath: typeof data?.store === 'string' ? data.store : '',
+            })
+            await refresh({ summaryOnly: !panelActive })
+            startPolling()
+          } catch (error) {
+            store.setState({ loading: false, error: error instanceof Error ? error.message : String(error) })
+          } finally {
+            bootPromise = null
+          }
+        })()
+        return bootPromise
       }
 
       /**
@@ -1132,6 +1153,13 @@ window.__ModuleLoader__.load({
         const draft = {}
         for (const [key, value] of Object.entries(state.draft ?? {})) {
           if (live.has(key) || (typeof value === 'string' && value !== '')) draft[key] = value
+        }
+        const nextDraftSlice = {}
+        for (const [key, value] of Object.entries(draftStore.getState())) {
+          if (live.has(key) || (typeof value === 'string' && value !== '')) nextDraftSlice[key] = value
+        }
+        if (Object.keys(nextDraftSlice).length !== Object.keys(draftStore.getState()).length) {
+          draftStore.setSilent(() => nextDraftSlice)
         }
         return {
           expanded: pruneBoolMap(state.expanded),
@@ -1161,6 +1189,7 @@ window.__ModuleLoader__.load({
         const seq = ++statusSeq
         const snapshotVersions = new Map(repoVersions)
         const requestScope = store.getState().scope
+        const signal = silent ? undefined : nextSignal('status')
         if (!silent) store.setState({ loading: true })
         try {
           const payload = {
@@ -1168,7 +1197,7 @@ window.__ModuleLoader__.load({
             ...(useDiscoveryCache ? { useDiscoveryCache: true } : {}),
             ...(summaryOnly ? { summaryOnly: true } : {}),
           }
-          const data = await call('status', payload)
+          const data = await call('status', payload, signal !== undefined ? { signal } : undefined)
           if (seq !== statusSeq) return
           const isSummaryResponse = summaryOnly || data?.summaryOnly === true
           if (isSummaryResponse) needsFullHydrate = true
@@ -1234,6 +1263,7 @@ window.__ModuleLoader__.load({
             syncSelectionAfterRefresh({ reloadDiff: options.reloadDiff === true })
           }
         } catch (error) {
+          if (error?.name === 'AbortError') return
           if (seq === statusSeq) {
             store.setState({ loading: false, error: error instanceof Error ? error.message : String(error) })
           }
@@ -1369,7 +1399,12 @@ window.__ModuleLoader__.load({
       function optimisticDiscard(repo, paths, staged) {
         const targets = new Set(paths)
         if (staged === true) {
-          return { ...repo, staged: (repo.staged ?? []).filter(entry => !targets.has(entry.path)) }
+          // 与宿主 discard(staged: true) 语义对齐：MM 文件暂存侧丢弃会一并还原工作区修改。
+          return {
+            ...repo,
+            staged: (repo.staged ?? []).filter(entry => !targets.has(entry.path)),
+            changes: (repo.changes ?? []).filter(entry => !targets.has(entry.path)),
+          }
         }
         return { ...repo, changes: (repo.changes ?? []).filter(entry => !targets.has(entry.path)) }
       }
@@ -1662,12 +1697,13 @@ window.__ModuleLoader__.load({
       }
 
       /**
-       * 更新提交信息草稿。
+       * 更新提交信息草稿（仅通知 draftStore 订阅者，避免顶层面板与所有卡片重绘）。
        * @param {string} repoPath 仓库路径。
        * @param {string} value 文本。
        */
       function setDraft(repoPath, value) {
-        store.setState(state => ({ draft: { ...state.draft, [repoPath]: value } }))
+        draftStore.setState({ [repoPath]: value })
+        store.setSilent(state => ({ draft: { ...state.draft, [repoPath]: value } }))
       }
 
       /**
@@ -1862,10 +1898,20 @@ window.__ModuleLoader__.load({
         const isStaged = all ? false : staged === true
         const targets = all ? (repo.changes ?? []).map(entry => entry.path) : paths
         if (targets.length === 0) return
+        const base = all ? runtime.t('discardAllMessage', { repo: repo.name }) : runtime.t('discardMessage', { count: targets.length })
+        const preview = targets.slice(0, 6).map(item => `• ${item}`)
+        if (targets.length > 6) preview.push(runtime.t('discardTargetsMore', { count: targets.length }))
+        const untrackedSet = new Set((repo.changes ?? []).filter(entry => entry.status === 'U').map(entry => entry.path))
+        const untrackedCount = isStaged ? 0 : targets.filter(item => untrackedSet.has(item)).length
+        const changeSet = new Set((repo.changes ?? []).map(entry => entry.path))
+        const hasMmStaged = isStaged && targets.some(item => changeSet.has(item))
+        const lines = [base, '', ...preview]
+        if (untrackedCount > 0) lines.push('', runtime.t('discardUntrackedNote', { count: untrackedCount }))
+        if (hasMmStaged) lines.push('', runtime.t('discardMmStagedWarning'))
         store.setState({
           confirm: {
             title: runtime.t('discardTitle'),
-            message: all ? runtime.t('discardAllMessage', { repo: repo.name }) : runtime.t('discardMessage', { count: targets.length }),
+            message: lines.join('\n'),
             confirmLabel: runtime.t('confirmDiscard'),
             tone: 'danger',
             action: () => run(
@@ -2070,6 +2116,7 @@ window.__ModuleLoader__.load({
        * @param {object} repo 仓库。
        */
       async function openBranches(repo) {
+        const signal = nextSignal('branches')
         store.setState({
           menu: null,
           branches: {
@@ -2086,7 +2133,7 @@ window.__ModuleLoader__.load({
           },
         })
         try {
-          const data = await call('branches', { repo: repo.path })
+          const data = await call('branches', { repo: repo.path }, { signal })
           store.setState(state => (state.branches === null || state.branches.repoPath !== repo.path ? {} : {
             branches: {
               ...state.branches,
@@ -2101,6 +2148,7 @@ window.__ModuleLoader__.load({
             },
           }))
         } catch (error) {
+          if (error?.name === 'AbortError') return
           store.setState(state => (state.branches === null ? {} : {
             branches: { ...state.branches, loading: false, error: error instanceof Error ? error.message : String(error) },
           }))
@@ -2109,6 +2157,7 @@ window.__ModuleLoader__.load({
 
       /** 关闭分支对话框。 */
       function closeBranches() {
+        clearAbortChannel('branches')
         store.setState({ branches: null })
       }
 
@@ -2239,6 +2288,9 @@ window.__ModuleLoader__.load({
       function closeHistory() {
         historySeq += 1
         commitDiffSeq += 1
+        clearAbortChannel('history')
+        clearAbortChannel('commitFiles')
+        clearAbortChannel('commitDiff')
         store.setState({ history: null })
       }
 
@@ -2260,8 +2312,9 @@ window.__ModuleLoader__.load({
         const size = Math.max(30, current.commits.length)
         const query = current.query ?? ''
         const seq = ++historySeq
+        const signal = nextSignal('history')
         try {
-          const data = await call('history', { repo: target.path, limit: size, skip: 0, includeMerges: !store.getState().historyHideMerges, query })
+          const data = await call('history', { repo: target.path, limit: size, skip: 0, includeMerges: !store.getState().historyHideMerges, query }, { signal })
           if (seq !== historySeq) return
           store.setState(state => (state.history === null || state.history.repoPath !== target.path ? {} : {
             history: {
@@ -2273,7 +2326,7 @@ window.__ModuleLoader__.load({
             },
           }))
         } catch (error) {
-          if (seq !== historySeq) return
+          if (error?.name === 'AbortError' || seq !== historySeq) return
           store.setState(state => (state.history === null ? {} : {
             history: { ...state.history, error: error instanceof Error ? error.message : String(error) },
           }))
@@ -2298,6 +2351,7 @@ window.__ModuleLoader__.load({
       async function selectCommit(commit) {
         const current = store.getState().history
         if (current === null || commit === null || typeof commit !== 'object') return
+        const signal = nextSignal('commitFiles')
         store.setState(state => (state.history === null ? {} : {
           history: {
             ...state.history,
@@ -2309,11 +2363,12 @@ window.__ModuleLoader__.load({
           },
         }))
         try {
-          const data = await call('commitFiles', { repo: current.repoPath, commit: commit.hash, isMerge: commit.isMerge === true })
+          const data = await call('commitFiles', { repo: current.repoPath, commit: commit.hash, isMerge: commit.isMerge === true }, { signal })
           store.setState(state => (state.history === null || state.history.selectedHash !== commit.hash ? {} : {
             history: { ...state.history, files: Array.isArray(data?.files) ? data.files : [], filesLoading: false },
           }))
         } catch (error) {
+          if (error?.name === 'AbortError') return
           store.setState(state => (state.history === null ? {} : {
             history: { ...state.history, filesLoading: false, error: error instanceof Error ? error.message : String(error) },
           }))
@@ -2809,6 +2864,10 @@ window.__ModuleLoader__.load({
 
       /** 清空右侧选中项。 */
       function clearSelection() {
+        diffSeq += 1
+        stashDiffSeq += 1
+        clearAbortChannel('diff')
+        clearAbortChannel('stashDiff')
         store.setState({ selection: null, diff: null })
       }
 
@@ -2833,6 +2892,7 @@ window.__ModuleLoader__.load({
 
       return {
         store,
+        draftStore,
         boot,
         refresh,
         setPanelActive,
@@ -3391,11 +3451,12 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
     })
 
     /**
-     * 提交信息输入框：随内容自动增高（1~5 行），超过 5 行后内部滚动。
-     * @param {{ value: string, placeholder: string, onChange: (value: string) => void, onSubmit: () => void }} props 属性。
+     * 提交信息输入框：独立订阅 draftStore，打字期间不触发顶层面板与其余卡片重绘。
+     * @param {{ repoPath: string, controller: object, placeholder: string, onSubmit: () => void }} props 属性。
      * @returns {object} 元素。
      */
-    function CommitInput({ value, placeholder, onChange, onSubmit }) {
+    const CommitInput = memo(function CommitInput({ repoPath, controller, placeholder, onSubmit }) {
+      const value = useStoreSelector(controller.draftStore, s => s[repoPath] ?? '')
       const ref = React.useRef(null)
       React.useEffect(() => {
         const node = ref.current
@@ -3413,7 +3474,7 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
         placeholder,
         spellCheck: false,
         rows: 1,
-        onChange: event => onChange(event.target.value),
+        onChange: event => controller.setDraft(repoPath, event.target.value),
         onKeyDown: event => {
           if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
             event.preventDefault()
@@ -3421,7 +3482,7 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
           }
         },
       })
-    }
+    })
 
     /**
      * 储藏分组：无储藏时不渲染任何节点，不占空间。
@@ -3521,7 +3582,6 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
     const RepositoryCard = memo(function RepositoryCard({
       repo,
       expanded,
-      draft,
       activeMenu,
       menuAnchor,
       generating,
@@ -3658,9 +3718,9 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
       const commitBox = h('div', { key: 'commit', className: 'dsc-commit-box' },
         h(CommitInput, {
           key: 'input',
-          value: draft,
+          repoPath: repo.path,
+          controller,
           placeholder: t('commitPlaceholder', { branch: repo.branch }),
-          onChange: value => controller.setDraft(repo.path, value),
           onSubmit: () => { void controller.commit(repo, { push: false }) },
         }))
 
@@ -3809,8 +3869,10 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
 
       if (list.length === 0) return null
       const canPatch = patchable === true && diff !== undefined && diff !== null && controller !== undefined
-      const start = virtualized ? Math.max(0, Math.floor(viewport.scrollTop / DIFF_ROW_HEIGHT) - DIFF_OVERSCAN) : 0
-      const end = virtualized ? Math.min(list.length, Math.ceil((viewport.scrollTop + viewport.viewportHeight) / DIFF_ROW_HEIGHT) + DIFF_OVERSCAN) : list.length
+      const maxScrollTop = list.length * DIFF_ROW_HEIGHT
+      const safeScrollTop = viewport.scrollTop > maxScrollTop ? 0 : viewport.scrollTop
+      const start = virtualized ? Math.max(0, Math.floor(safeScrollTop / DIFF_ROW_HEIGHT) - DIFF_OVERSCAN) : 0
+      const end = virtualized ? Math.min(list.length, Math.ceil((safeScrollTop + viewport.viewportHeight) / DIFF_ROW_HEIGHT) + DIFF_OVERSCAN) : list.length
       const slice = virtualized ? list.slice(start, end) : list
       const topHeight = start * DIFF_ROW_HEIGHT
       const bottomHeight = (list.length - end) * DIFF_ROW_HEIGHT
@@ -3913,6 +3975,10 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
      */
     const DiffPane = memo(function DiffPane({ diff, controller, t, repo, selection }) {
       const scrollRef = React.useRef(null)
+      const diffKey = `${diff.kind ?? 'file'}:${diff.repoPath}:${diff.path}:${diff.staged === true ? '1' : '0'}`
+      React.useEffect(() => {
+        if (scrollRef.current !== null) scrollRef.current.scrollTop = 0
+      }, [diffKey])
       const rows = React.useMemo(() => (diff.loading === true ? [] : parseDiffRows(diff.text ?? '')), [diff.loading, diff.text])
       const isStash = diff.kind === 'stash'
       const canPatch = isStash !== true && diff.patchable === true && repo !== undefined
@@ -3991,7 +4057,7 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
           diff.loading === true ? h('div', { className: 'dsc-note', style: { padding: '10px' } }, t('loading')) : null,
           diff.error !== null && diff.error !== undefined ? h('div', { className: 'dsc-error', style: { margin: '10px' } }, diff.error) : null,
           h(DiffRows, {
-            key: 'rows',
+            key: diffKey,
             rows,
             patchable: canPatch,
             selection: activeSelection,
@@ -4239,6 +4305,10 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
     const HistoryPanel = memo(function HistoryPanel({ history, hideMerges, controller, t }) {
       const [search, setSearch] = React.useState('')
       const commitDiffScrollRef = React.useRef(null)
+      const commitDiffKey = history.diff === null ? '' : `${history.diff.hash}:${history.diff.path}`
+      React.useEffect(() => {
+        if (commitDiffScrollRef.current !== null) commitDiffScrollRef.current.scrollTop = 0
+      }, [commitDiffKey])
       const diffRows = React.useMemo(
         () => (history.diff === null || history.diff.loading === true ? [] : parseDiffRows(history.diff.text ?? '')),
         [history.diff === null ? null : history.diff.text, history.diff === null ? null : history.diff.loading],
@@ -4361,7 +4431,7 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
                     h('div', { key: 'body', ref: commitDiffScrollRef, className: 'dsc-commit-diff-body' },
                       history.diff.loading === true ? h('div', { className: 'dsc-note', style: { padding: '10px' } }, t('loading')) : null,
                       history.diff.error !== null && history.diff.error !== undefined ? h('div', { className: 'dsc-error', style: { margin: '10px' } }, history.diff.error) : null,
-                      h(DiffRows, { rows: diffRows, t, scrollRef: commitDiffScrollRef }))))))))
+                      h(DiffRows, { key: commitDiffKey, rows: diffRows, t, scrollRef: commitDiffScrollRef }))))))))
     })
 
     /** 官方图标：直接取 primitives 里的同一套图标组件。 */
@@ -4906,7 +4976,6 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
                 key: p,
                 repo,
                 expanded: pick(state.expanded, p, true),
-                draft: pick(state.draft, p, ''),
                 activeMenu,
                 menuAnchor: activeMenu !== null ? state.menuAnchor : null,
                 generating: state.generating[p] === true,

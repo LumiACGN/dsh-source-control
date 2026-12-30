@@ -81,27 +81,72 @@ export function buildLinesPatch(diff, hunkIndex, selected, options) {
   const wanted = new Set(selected)
   const lines = []
   let changed = 0
+  let hasContext = false
+  let lastDropped = false
   hunk.lines.forEach((line, index) => {
     const marker = line[0]
+    if (marker === '\\') {
+      if (!lastDropped) lines.push(line)
+      lastDropped = false
+      return
+    }
     if (marker !== '+' && marker !== '-') {
       lines.push(line)
+      hasContext = true
+      lastDropped = false
       return
     }
     if (wanted.has(index)) {
       lines.push(line)
       changed += 1
+      lastDropped = false
       return
     }
     if (options.reverse === true) {
       // 反向补丁：未选中的 `+` 变上下文，未选中的 `-` 丢弃。
-      if (marker === '+') lines.push(` ${line.slice(1)}`)
+      if (marker === '+') {
+        lines.push(` ${line.slice(1)}`)
+        hasContext = true
+        lastDropped = false
+      } else {
+        lastDropped = true
+      }
       return
     }
     // 正向补丁：未选中的 `-` 变上下文，未选中的 `+` 丢弃。
-    if (marker === '-') lines.push(` ${line.slice(1)}`)
+    if (marker === '-') {
+      lines.push(` ${line.slice(1)}`)
+      hasContext = true
+      lastDropped = false
+    } else {
+      lastDropped = true
+    }
   })
   if (changed === 0) throw new GitError('没有选中任何可操作的改动行', { code: 'patch-empty' })
-  const parts = [...diff.header, hunk.header, ...lines]
+  let header = diff.header.slice()
+  let hunkHeader = hunk.header
+  if (hasContext) {
+    if (options.reverse === true && header.some(line => line.startsWith('new file mode') || line === '--- /dev/null')) {
+      const targetLine = header.find(line => line.startsWith('+++ b/'))
+      const targetPath = targetLine === undefined ? '' : targetLine.slice('+++ b/'.length)
+      if (targetPath !== '') {
+        header = header
+          .filter(line => !line.startsWith('new file mode') && !line.startsWith('index '))
+          .map(line => (line === '--- /dev/null' ? `--- a/${targetPath}` : line))
+        hunkHeader = hunkHeader.replace(/^@@ -0,0 /, '@@ -1,0 ')
+      }
+    } else if (options.reverse !== true && header.some(line => line.startsWith('deleted file mode') || line === '+++ /dev/null')) {
+      const sourceLine = header.find(line => line.startsWith('--- a/'))
+      const sourcePath = sourceLine === undefined ? '' : sourceLine.slice('--- a/'.length)
+      if (sourcePath !== '') {
+        header = header
+          .filter(line => !line.startsWith('deleted file mode') && !line.startsWith('index '))
+          .map(line => (line === '+++ /dev/null' ? `+++ b/${sourcePath}` : line))
+        hunkHeader = hunkHeader.replace(/ \+0,0 @@/, ' +1,0 @@')
+      }
+    }
+  }
+  const parts = [...header, hunkHeader, ...lines]
   return { text: `${parts.join('\n')}\n`, header: hunk.header, changed }
 }
 
