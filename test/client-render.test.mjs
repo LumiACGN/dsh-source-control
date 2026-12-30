@@ -623,6 +623,8 @@ assert.ok(styleText.includes('.dsc-group-head{position:sticky;top:0'), '分组�
 assert.ok(styleText.includes('.dsc-left-foot{'), '扫描摘要应沉入左栏底部')
 assert.ok(styleText.includes('.dsc-menu-surface{'), '兜底菜单应使用统一浮层样式')
 assert.ok(styleText.includes('.dsc-select-btn{'), '工作区筛选应改为 PortalMenu 按钮')
+assert.ok(styleText.includes('.dsc-empty-icon{'), '空状态应有图标徽章样式')
+assert.ok(styleText.includes('color-mix(in srgb,var(--dsc-on-primary)'), '分裂按钮分割线应基于 --dsc-on-primary 自适应主题')
 assert.equal(styleText.includes('.dsc-menu{'), false, '不应残留易被裁切的旧内联下拉 .dsc-menu')
 assert.equal(styleText.includes('.dsc-menu.dsc-menu-right{'), false, '不应残留旧内联下拉 .dsc-menu-right')
 assert.equal(styleText.includes('.dsc-select{'), false, '不应残留原生 .dsc-select 样式')
@@ -639,6 +641,7 @@ assert.match(badge.props.style.color, /--dsw-alias-label-primary-foreground/)
 
 // 右侧：默认占位 → 仓库概览 → 文件 Diff
 assert.ok(text.includes('选择一个文件查看 Diff'))
+assert.ok(collect(tree, 'className').includes('dsc-empty-icon'), '默认空状态应渲染图标徽章')
 controller.toggleRepo(state.repositories.find(repo => repo.name === 'alpha'))
 tree = main.Component({ ...face })
 text = textOf(tree)
@@ -897,6 +900,7 @@ assert.deepEqual(
 tree = main.Component({ ...face })
 text = textOf(tree)
 assert.ok(text.includes('改动文件') && text.includes('new.txt'), '应列出该次提交的文件清单')
+assert.ok(text.includes('点击上方改动文件查看只读 Diff'), '未选文件时历史面板下方应展示引导提示')
 
 calls.length = 0
 await controller.openCommitFile(mergeCommit.hash, 'README.md')

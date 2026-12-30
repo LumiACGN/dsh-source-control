@@ -126,6 +126,7 @@ window.__ModuleLoader__.load({
         loadMore: 'Load more',
         noCommits: 'No commits',
         selectCommitHint: 'Select a commit to list its changed files',
+        selectCommitFileHint: 'Select a changed file above to inspect its read-only diff',
         commitFiles: 'Changed files',
         copyHash: 'Copy hash',
         hashCopied: 'Copied {hash}',
@@ -335,6 +336,7 @@ window.__ModuleLoader__.load({
         loadMore: '加载更多',
         noCommits: '没有提交记录',
         selectCommitHint: '选择一条提交查看改动文件',
+        selectCommitFileHint: '点击上方改动文件查看只读 Diff',
         commitFiles: '改动文件',
         copyHash: '复制 Hash',
         hashCopied: '已复制 {hash}',
@@ -2608,24 +2610,24 @@ window.__ModuleLoader__.load({
 
     const STYLES = `
 .dsc-root{--dsc-bg:var(--dsw-alias-bg-base,#fafafa);--dsc-surface:var(--dsw-alias-bg-layer-1,#fff);--dsc-surface-2:var(--dsw-alias-bg-layer-2,#f4f4f5);--dsc-surface-3:var(--dsw-alias-bg-layer-3,var(--dsw-alias-bg-layer-2,#efefef));--dsc-border:var(--dsw-alias-border-l1,rgba(0,0,0,.08));--dsc-border-strong:var(--dsw-alias-border-l2,rgba(0,0,0,.16));--dsc-text:var(--dsw-alias-label-primary,#1f2328);--dsc-dim:var(--dsw-alias-label-secondary,#57606a);--dsc-faint:var(--dsw-alias-label-tertiary,#8b949e);--dsc-accent:var(--dsw-alias-brand-primary,#3b82f6);--dsc-on-primary:var(--dsw-alias-label-primary-foreground,var(--dsw-alias-brand-primary-invert,var(--dsw-alias-label-primary-inverted,#fff)));--dsc-ok:var(--dsw-alias-state-success-primary,#1a7f37);--dsc-warn:var(--dsw-alias-state-warn-primary,#9a6700);--dsc-danger:var(--dsw-alias-state-error-primary,#cf222e);--dsc-diff-add:var(--dsw-alias-file-diff-added-marker,var(--dsw-alias-state-success-primary,light-dark(#1a7f37,#56d364)));--dsc-diff-del:var(--dsw-alias-file-diff-deleted-marker,var(--dsw-alias-state-error-primary,light-dark(#cf222e,#ff7b72)));--dsc-info:var(--dsc-accent);--dsc-conflict:var(--dsw-static-amber-600,#9a6700);--dsc-hover:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.05));--dsc-active:var(--dsw-alias-interactive-bg-active,var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.07)));--dsc-mono:ui-monospace,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace;--dsc-radius:var(--dsw-radius-md,8px);position:relative;display:flex;flex-direction:column;height:100%;min-height:0;background:var(--dsc-bg);color:var(--dsc-text);font-size:12px;line-height:1.5;overflow:hidden}
-.dsc-topbar{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:8px 14px;border-bottom:1px solid var(--dsc-border);background:var(--dsc-surface)}
+.dsc-topbar{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 14px;border-bottom:1px solid var(--dsc-border);background:var(--dsc-surface)}
 .dsc-title{font-size:13px;font-weight:600;letter-spacing:.2px}
 .dsc-total{min-width:18px;height:18px;padding:0 6px;border-radius:9px;background:var(--dsc-accent);color:var(--dsc-on-primary);font-size:10px;font-weight:600;line-height:18px;text-align:center;font-variant-numeric:tabular-nums}
 .dsc-total.dsc-total-zero{background:var(--dsc-surface-2);color:var(--dsc-faint);border:1px solid var(--dsc-border-strong);line-height:16px}
 .dsc-spacer{flex:1}
-.dsc-select-btn{display:inline-flex;align-items:center;gap:6px;height:26px;max-width:240px;padding:0 9px;border:1px solid var(--dsc-border-strong);border-radius:7px;background:var(--dsc-surface-2);color:var(--dsc-text);font:inherit;font-size:11.5px;cursor:pointer;white-space:nowrap}
+.dsc-select-btn{display:inline-flex;align-items:center;gap:6px;height:28px;max-width:240px;padding:0 10px;border:1px solid var(--dsc-border-strong);border-radius:7px;background:var(--dsc-surface-2);color:var(--dsc-text);font:inherit;font-size:11.5px;cursor:pointer;white-space:nowrap}
 .dsc-select-btn:hover{background:var(--dsc-hover)}
 .dsc-select-btn:focus-visible{outline:2px solid var(--dsc-accent);outline-offset:1px}
 .dsc-select-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.dsc-left-foot{flex:none;display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:6px 10px;border-top:1px solid var(--dsc-border);background:var(--dsc-surface);color:var(--dsc-faint);font-size:10.5px}
+.dsc-left-foot{flex:none;display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:6px 10px;border-top:1px solid var(--dsc-border);background:var(--dsc-bg);color:var(--dsc-faint);font-size:10.5px}
 .dsc-dot{width:3px;height:3px;border-radius:50%;background:currentColor}
 .dsc-iconbtn{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--dsc-dim);cursor:pointer}
-.dsc-topbar .dsc-iconbtn{width:26px;height:26px}
+.dsc-topbar .dsc-iconbtn{width:28px;height:28px}
 .dsc-iconbtn:hover:not(:disabled){background:var(--dsc-hover);color:var(--dsc-text)}
 .dsc-iconbtn:disabled{opacity:.4;cursor:default}
 .dsc-iconbtn.dsc-on{background:var(--dsc-hover);color:var(--dsc-accent)}
 .dsc-iconbtn.dsc-danger:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-danger,rgba(207,34,46,.12));color:var(--dsc-danger)}
-.dsc-btn{height:26px;padding:0 10px;border:1px solid var(--dsc-border-strong);border-radius:7px;background:var(--dsc-surface-2);color:var(--dsc-text);font:inherit;font-size:11.5px;cursor:pointer;display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.dsc-btn{height:28px;padding:0 10px;border:1px solid var(--dsc-border-strong);border-radius:7px;background:var(--dsc-surface-2);color:var(--dsc-text);font:inherit;font-size:11.5px;cursor:pointer;display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
 .dsc-btn:hover:not(:disabled){background:var(--dsc-hover)}
 .dsc-btn:disabled{opacity:.5;cursor:default}
 .dsc-btn-lg{height:32px;padding:0 14px;border-radius:8px;font-size:12.5px;font-weight:500}
@@ -2634,15 +2636,16 @@ window.__ModuleLoader__.load({
 .dsc-btn.dsc-btn-danger{border-color:var(--dsc-danger);color:var(--dsc-danger)}
 .dsc-btn.dsc-btn-danger:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-danger,rgba(207,34,46,.12))}
 .dsc-main{flex:1;min-height:0;display:flex;align-items:stretch}
-.dsc-left{flex:none;display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--dsc-border-strong);background:var(--dsc-surface)}
+.dsc-left{flex:none;display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--dsc-border);background:var(--dsc-bg)}
 .dsc-left-head{flex:none;display:flex;align-items:center;gap:6px;padding:6px 4px 4px;color:var(--dsc-dim);font-size:11px;font-weight:600}
 .dsc-left-actions{display:inline-flex;align-items:center;gap:1px;margin-left:auto}
 .dsc-left-scroll{flex:1;min-height:0;overflow:auto;padding:0 8px 12px}
-.dsc-resizer{flex:none;width:5px;cursor:col-resize;background:transparent;transition:background .1s}
+.dsc-resizer{flex:none;width:5px;margin-left:-3px;margin-right:-2px;position:relative;z-index:3;cursor:col-resize;background:transparent;transition:background .12s}
 .dsc-resizer:hover,.dsc-resizer:active{background:var(--dsc-border-strong)}
 .dsc-right{flex:1;min-width:0;display:flex;flex-direction:column;min-height:0;background:var(--dsc-bg)}
-.dsc-repo{border:1px solid var(--dsc-border);border-radius:10px;background:var(--dsc-bg);margin-top:8px;overflow:hidden}
-.dsc-repo-head{display:flex;align-items:center;gap:6px;padding:6px 8px;cursor:pointer}
+.dsc-repo{border:1px solid var(--dsc-border);border-radius:10px;background:var(--dsc-surface);margin-top:6px;overflow:hidden;box-shadow:0 1px 2px rgba(0,0,0,.03);transition:border-color .12s}
+.dsc-repo:hover{border-color:var(--dsc-border-strong)}
+.dsc-repo-head{display:flex;align-items:center;gap:6px;padding:7px 9px;cursor:pointer;transition:background .1s}
 .dsc-repo-head:hover{background:var(--dsc-hover)}
 .dsc-repo-head.dsc-repo-active{background:var(--dsc-active)}
 .dsc-rebase-bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:6px 8px;border-bottom:1px solid var(--dsw-alias-state-warn-primary,var(--dsc-warn));background:var(--dsw-alias-state-warn-tertiary,rgba(154,103,0,.12));color:var(--dsw-alias-state-warn-label,var(--dsc-warn));font-size:11px}
@@ -2662,21 +2665,21 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
 .dsc-branch-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dsc-branch-time{flex:none;font-size:10px;color:var(--dsc-faint)}
 .dsc-history{display:flex;flex-direction:column;min-height:0;height:100%}
-.dsc-history-search{flex:1;min-width:120px;max-width:280px;height:24px}
+.dsc-history-search{flex:1;min-width:140px;max-width:280px;height:28px;border-radius:7px}
 .dsc-history-body{flex:1;min-height:0;display:flex;align-items:stretch}
-.dsc-commit-list{flex:none;width:clamp(220px,32%,340px);min-height:0;overflow:auto;border-right:1px solid var(--dsc-border);background:var(--dsc-surface)}
-.dsc-commit-row{padding:6px 8px;border-bottom:1px solid var(--dsc-border);cursor:pointer}
+.dsc-commit-list{flex:none;width:clamp(240px,33%,360px);min-height:0;overflow:auto;padding:6px;border-right:1px solid var(--dsc-border);background:var(--dsc-bg)}
+.dsc-commit-row{padding:8px 10px;margin-bottom:2px;border:1px solid transparent;border-radius:8px;cursor:pointer;transition:background .1s,border-color .1s}
 .dsc-commit-row:hover{background:var(--dsc-hover)}
-.dsc-commit-row.dsc-commit-active{background:var(--dsc-active)}
+.dsc-commit-row.dsc-commit-active{background:var(--dsc-active);border-color:var(--dsc-border)}
 .dsc-commit-top{display:flex;align-items:center;gap:6px;min-width:0}
-.dsc-hash{flex:none;font-family:var(--dsc-mono);font-size:10.5px;color:var(--dsc-info);background:transparent;border:0;padding:0;cursor:pointer}
-.dsc-hash:hover{text-decoration:underline}
+.dsc-hash{flex:none;font-family:var(--dsc-mono);font-size:10.5px;line-height:17px;padding:0 5px;border-radius:5px;border:1px solid var(--dsc-border);background:var(--dsc-surface-2);color:var(--dsc-dim);cursor:pointer}
+.dsc-hash:hover{border-color:var(--dsc-border-strong);color:var(--dsc-text)}
 .dsc-merge-tag{color:var(--dsc-dim);border-color:var(--dsc-border-strong)}
-.dsc-commit-subject{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:11.5px}
-.dsc-commit-meta{color:var(--dsc-faint);font-size:10.5px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dsc-commit-subject{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px;font-weight:500}
+.dsc-commit-meta{color:var(--dsc-faint);font-size:10.5px;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dsc-commit-detail{flex:1;min-width:0;display:flex;flex-direction:column;min-height:0}
-.dsc-commit-detail-head{display:flex;align-items:center;gap:6px;padding:6px 10px;border-bottom:1px solid var(--dsc-border);background:var(--dsc-surface)}
-.dsc-commit-files{flex:none;max-height:35%;overflow:auto;padding:2px 6px 4px;border-bottom:1px solid var(--dsc-border);background:var(--dsc-bg)}
+.dsc-commit-detail-head{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--dsc-border);background:var(--dsc-surface)}
+.dsc-commit-files{flex:none;max-height:36%;overflow:auto;padding:4px 10px 8px;border-bottom:1px solid var(--dsc-border);background:var(--dsc-surface)}
 .dsc-commit-diff{flex:1;min-height:0;display:flex;flex-direction:column}
 .dsc-commit-diff-body{flex:1;min-height:0;overflow:auto;font-family:var(--dsc-mono);font-size:11.5px;line-height:1.55;background:var(--dsc-surface)}
 .dsc-ahead{font-family:var(--dsc-mono);font-size:10px;color:var(--dsc-faint);white-space:nowrap}
@@ -2689,11 +2692,12 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
 .dsc-textarea::placeholder{color:var(--dsc-faint)}
 .dsc-textarea:focus{border-color:var(--dsc-accent);box-shadow:0 0 0 2px var(--dsw-alias-bg-multi-select,rgba(59,130,246,.16))}
 .dsc-commit-bar{display:flex;align-items:stretch;gap:6px;margin-top:6px}
+.dsc-commit-bar .dsc-btn{padding:0 9px}
 .dsc-split{display:flex;flex:1;min-width:0;position:relative}
 .dsc-primary{flex:1;min-width:0;display:inline-flex;align-items:center;justify-content:center;height:28px;border:0;border-radius:7px 0 0 7px;background:var(--dsw-alias-button-primary-fill,var(--dsc-accent));color:var(--dsc-on-primary);font:inherit;font-size:11.5px;font-weight:600;cursor:pointer;padding:0 10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dsc-primary:hover:not(:disabled){background:var(--dsw-alias-button-primary-hover,var(--dsc-accent))}
 .dsc-primary:disabled{background:var(--dsc-surface-3);color:var(--dsc-faint);border:1px solid var(--dsc-border-strong);border-right:0;cursor:default}
-.dsc-caret{width:26px;height:28px;border:0;border-left:1px solid var(--dsc-border-strong);border-radius:0 7px 7px 0;background:var(--dsw-alias-button-primary-fill,var(--dsc-accent));color:var(--dsc-on-primary);cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
+.dsc-caret{width:26px;height:28px;border:0;border-left:1px solid color-mix(in srgb,var(--dsc-on-primary) 22%,transparent);border-radius:0 7px 7px 0;background:var(--dsw-alias-button-primary-fill,var(--dsc-accent));color:var(--dsc-on-primary);cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
 .dsc-caret:hover:not(:disabled){background:var(--dsw-alias-button-primary-hover,var(--dsc-accent))}
 .dsc-caret:disabled{background:var(--dsc-surface-3);color:var(--dsc-faint);border:1px solid var(--dsc-border-strong);cursor:default}
 .dsc-caret.dsc-caret-secondary{background:var(--dsc-surface-2);color:var(--dsc-dim);border:1px solid var(--dsc-border-strong)}
@@ -2753,13 +2757,14 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
 .dsc-stash-time{flex:none;font-size:10px;color:var(--dsc-faint);margin-left:4px}
 .dsc-check{display:flex;align-items:center;gap:6px;margin-top:10px;font-size:11.5px;color:var(--dsc-dim);cursor:pointer}
 .dsc-check input{width:13px;height:13px;accent-color:var(--dsc-accent)}
-.dsc-switch{position:relative;display:inline-block;width:22px;height:12px;border-radius:6px;background:var(--dsc-border-strong);transition:background .12s}
+.dsc-switch{position:relative;display:inline-block;width:24px;height:14px;border-radius:7px;background:var(--dsc-border-strong);transition:background .12s}
 .dsc-switch[data-on='true']{background:var(--dsc-accent)}
-.dsc-switch::after{content:'';position:absolute;top:1.5px;left:1.5px;width:9px;height:9px;border-radius:50%;background:var(--dsc-surface);transition:transform .12s}
-.dsc-switch[data-on='true']::after{transform:translateX(10px)}
+.dsc-switch::after{content:'';position:absolute;top:2px;left:2px;width:10px;height:10px;border-radius:50%;background:var(--dsc-surface);transition:transform .12s,background .12s}
+.dsc-switch[data-on='true']::after{transform:translateX(10px);background:var(--dsc-on-primary)}
 .dsc-dir-row{display:flex;align-items:center;gap:5px;height:24px;padding:0 4px;color:var(--dsc-dim);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.dsc-empty{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;height:100%;padding:24px;text-align:center;color:var(--dsc-dim)}
-.dsc-empty-title{font-size:13px;font-weight:600;color:var(--dsc-text)}
+.dsc-empty{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;height:100%;padding:28px;text-align:center;color:var(--dsc-dim)}
+.dsc-empty-icon{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;border-radius:12px;border:1px solid var(--dsc-border);background:var(--dsc-surface);color:var(--dsc-dim);margin-bottom:2px;box-shadow:0 2px 8px rgba(0,0,0,.04)}
+.dsc-empty-title{font-size:14px;font-weight:600;color:var(--dsc-text)}
 .dsc-note{color:var(--dsc-faint);font-size:11px;padding:2px 4px}
 .dsc-error{margin:6px 0;padding:7px 9px;border:1px solid var(--dsc-danger);border-radius:6px;background:var(--dsw-alias-interactive-bg-hover-danger,rgba(207,34,46,.08));color:var(--dsc-danger);font-size:11.5px;word-break:break-word}
 .dsc-right-head{flex:none;display:flex;align-items:center;gap:8px;padding:7px 12px;border-bottom:1px solid var(--dsc-border);background:var(--dsc-surface);flex-wrap:wrap}
@@ -3825,7 +3830,8 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
                 h('div', { key: 'head', className: 'dsc-commit-detail-head' },
                   h('span', { className: 'dsc-hash' }, selected.short),
                   selected.isMerge === true ? h('span', { className: 'dsc-tag dsc-merge-tag' }, t('mergeTag')) : null,
-                  h('span', { className: 'dsc-commit-subject' }, selected.subject)),
+                  h('span', { className: 'dsc-commit-subject' }, selected.subject),
+                  h('span', { className: 'dsc-commit-meta', style: { marginTop: 0, marginLeft: 'auto', flex: 'none' } }, `${selected.author} · ${formatRelativeTime(selected.timestamp, t)}`)),
                 h('div', { key: 'files', className: 'dsc-commit-files' },
                   h('div', { key: 'title', className: 'dsc-left-head' }, t('commitFiles'), h('span', { className: 'dsc-count', style: { marginLeft: 'auto' } }, String(history.files.length))),
                   history.filesLoading === true ? h('div', { key: 'loading', className: 'dsc-note', style: { padding: '4px 8px' } }, t('loading')) : null,
@@ -3840,7 +3846,11 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
                     h('span', { className: 'dsc-file-name' }, file.origPath === null || file.origPath === undefined ? file.path : `${file.origPath} → ${file.path}`),
                     h('span', { key: 'st', className: `dsc-st ${statusClass(file.status)}` }, file.status)))),
                 h('div', { key: 'diff', className: 'dsc-commit-diff' },
-                  history.diff === null ? null : h(React.Fragment, null,
+                  history.diff === null
+                    ? h('div', { key: 'hint', className: 'dsc-empty' },
+                      h('div', { key: 'icon', className: 'dsc-empty-icon' }, Icons.history(18)),
+                      h('div', { key: 'text' }, t('selectCommitFileHint')))
+                    : h(React.Fragment, null,
                     h('div', { key: 'head', className: 'dsc-right-head' },
                       h('span', { className: 'dsc-path', title: history.diff.path }, history.diff.path),
                       h('span', { className: 'dsc-pill' }, t('readonly')),
@@ -4369,9 +4379,10 @@ button.dsc-branch:disabled{cursor:default;opacity:.6}
           : (overviewRepo !== undefined
           ? h(RepoOverview, { key: 'overview', repo: overviewRepo, controller, t })
           : h('div', { key: 'placeholder', className: 'dsc-empty' },
+            h('div', { key: 'icon', className: 'dsc-empty-icon' }, Icons.branch(20)),
             h('div', { className: 'dsc-empty-title' }, t('selectFileTitle')),
             h('div', null, t('selectFileHint')),
-            h('div', { className: 'dsc-note' }, t('scanned', { count: state.scanned.length })))))
+            h('span', { className: 'dsc-pill' }, t('scanned', { count: state.scanned.length })))))
 
       const body = h('div', { key: 'body', className: 'dsc-main' },
         left,
