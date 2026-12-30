@@ -131,7 +131,7 @@ export function createApiHandler({ operations, apiPath }) {
         sendJson(res, 403, { ok: false, error: { code: 'csrf-rejected', message: '缺少必要的同源校验头' } })
         return
       }
-      const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+      const url = new URL(req.url ?? '/', 'http://localhost')
       if (!url.pathname.startsWith(prefix)) {
         sendJson(res, 404, { ok: false, error: { code: 'unknown-endpoint', message: '未知接口' } })
         return

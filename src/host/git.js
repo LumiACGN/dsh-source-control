@@ -81,7 +81,7 @@ export function gitEnvironment(extra = {}) {
 /**
  * 创建绑定到某个配置的 git 执行器。
  * @param {{ timeoutMs?: number }} [options]
- * @returns {{ run: Function, safe: Function, exec: Function, applyInput: Function }} 执行器。
+ * @returns {{ run: Function, safe: Function, invoke: Function, applyInput: Function }} 执行器。
  */
 export function createGitRunner(options = {}) {
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
@@ -93,7 +93,7 @@ export function createGitRunner(options = {}) {
    * @param {{ timeoutMs?: number, env?: Record<string, string> }} [runOptions]
    * @returns {Promise<{ error: Error | null, stdout: string, stderr: string, args: string[] }>} 原始结果。
    */
-  function exec(cwd, args, runOptions = {}) {
+  function invoke(cwd, args, runOptions = {}) {
     const fullArgs = ['-c', 'core.quotepath=false', ...args]
     return new Promise((resolve) => {
       execFile(
@@ -127,7 +127,7 @@ export function createGitRunner(options = {}) {
    * @returns {Promise<string>} 标准输出。
    */
   async function run(cwd, args, runOptions = {}) {
-    const result = await exec(cwd, args, runOptions)
+    const result = await invoke(cwd, args, runOptions)
     if (result.error === null) return result.stdout
     const summary = summarizeStderr(result.stderr)
     const killed = result.error.killed === true
@@ -151,7 +151,7 @@ export function createGitRunner(options = {}) {
    * @returns {Promise<{ ok: boolean, stdout: string, stderr: string, summary: string }>} 结果。
    */
   async function safe(cwd, args, runOptions = {}) {
-    const result = await exec(cwd, args, runOptions)
+    const result = await invoke(cwd, args, runOptions)
     return {
       ok: result.error === null,
       stdout: result.stdout,
@@ -232,5 +232,5 @@ export function createGitRunner(options = {}) {
     })
   }
 
-  return { exec, run, safe, applyInput }
+  return { invoke, run, safe, applyInput }
 }

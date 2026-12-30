@@ -91,7 +91,7 @@ const gitRunner = createGitRunner()
 /** 记录业务操作实际发出的 git 参数，供「拉取命令必须带 --rebase/--autostash」断言。 */
 const recordedCommands = []
 const recordingGit = {
-  exec: (cwd, args, options) => { recordedCommands.push(args); return gitRunner.exec(cwd, args, options) },
+  invoke: (cwd, args, options) => { recordedCommands.push(args); return gitRunner.invoke(cwd, args, options) },
   run: (cwd, args, options) => { recordedCommands.push(args); return gitRunner.run(cwd, args, options) },
   safe: (cwd, args, options) => { recordedCommands.push(args); return gitRunner.safe(cwd, args, options) },
   applyInput: (cwd, args, input, options) => { recordedCommands.push(args); return gitRunner.applyInput(cwd, args, input, options) },
